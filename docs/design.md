@@ -224,7 +224,7 @@ The repository, PR number and run come from the [token’s signed claims](https:
 
 ### Calling Anthropic
 
-The proxy must [pass `anthropic-version` and `anthropic-beta` through unchanged and stream without buffering](https://code.claude.com/docs/en/llm-gateway-protocol). It also counts requests per session. It does not restrict which models can be used: that would mean parsing every request, which risks the CPU limit, and the expected model is already among the most expensive. The cap limits the number of requests but not their size, so a stolen session token could still use a large share of the allowance. Keep extra usage turned off for the account, so that this cannot cost money.
+The proxy must [pass `anthropic-version` and `anthropic-beta` through unchanged and stream without buffering](https://code.claude.com/docs/en/llm-gateway-protocol). It also counts requests per session. It does not restrict which models can be used: that would mean parsing every request, and the expected model is already among the most expensive. The cap limits the number of requests but not their size, so a stolen session token could still use a large share of the allowance. Keep extra usage turned off for the account, so that this cannot cost money.
 
 **Credential.** The proxy holds a [one-year token from `claude setup-token`](https://code.claude.com/docs/en/authentication), which Anthropic provides for CI and scripts. The job passes its session token as `CLAUDE_CODE_OAUTH_TOKEN`, so the unmodified Claude Code client sends the headers a subscription login needs. The proxy replaces only the `Authorization` header. [Milestone 2](milestone-2.md) confirmed that this works.
 
