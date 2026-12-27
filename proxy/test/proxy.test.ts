@@ -64,7 +64,8 @@ for (const endpoint of ["/v1/sessions", "/v1/gh/reviews"]) {
       assert.match(await message(response), reason, name);
     }
     for (const [name, token] of forgeries) {
-      assert.equal((await world.post(endpoint, token, clean)).status, 401, name);
+      const expected = name.includes("unknown key ID") ? 503 : 401;
+      assert.equal((await world.post(endpoint, token, clean)).status, expected, name);
     }
     assert.equal(world.to("api.github.com").length, before, "GitHub was called for a refused run");
     // Unknown key IDs do not make the proxy fetch the keys over and over.
@@ -288,18 +289,27 @@ test("can post again after GitHub refuses a review", async (t) => {
 test("withdraws an approval if a push arrives just before it", async (t) => {
   const world = await createWorld(t);
   const original = world.pull;
-  for (const [run_id, onReview] of [
-    ["1", () => (world.pull = { ...original, head: { ...original.head, sha: "newer" } })],
-    ["2", () => (world.accessToken = "revoked during the review")],
+  const push = () => (world.pull = { ...original, head: { ...original.head, sha: "newer" } });
+  for (const [run_id, status, onReview] of [
+    ["1", 200, push],
+    // The pull request cannot be read to check.
+    ["2", 200, () => (world.pullAvailable = false)],
+    // Another run replaced the GitHub token. The proxy's own is due to be replaced.
+    ["3", 200, () => { push(); world.accessToken = "replaced"; }],
+    // Withdrawing fails, and the caller hears about it.
+    ["4", 502, () => { push(); world.reviewStatuses = [500]; }],
   ] as const) {
+    world.accessLifetime = run_id === "3" ? 60 : 28800;
+    if (run_id === "3") await world.setSettings({ GITHUB_REFRESH_TOKEN: world.refreshToken });
     world.pull = original;
+    world.pullAvailable = true;
     world.onReview = () => {};
     await world.start({ run_id });
     world.onReview = onReview;
     const response = await world.post("/v1/gh/reviews", identity({ run_id }), clean);
     const events = world.reviews().slice(-2).map(({ event }) => event);
     assert.deepEqual(events, ["APPROVE", "REQUEST_CHANGES"]);
-    assert.equal(response.status, run_id === "1" ? 200 : 502);
+    assert.equal(response.status, status, run_id);
   }
 });
 

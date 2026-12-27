@@ -144,7 +144,7 @@ This has three consequences:
 | No blocking findings | Approval, with a short summary of what was checked |
 | One or more blocking findings | Formal request for changes, with a comment on each affected line |
 | Review failed or hit a usage limit | A comment saying so, never a verdict |
-| New commits arrived during the review, or the PR’s target branch changed | Comments marked with the reviewed commit, never a verdict. If a push arrives in the instant before an approval, krelbot withdraws it with a request for changes |
+| New commits arrived during the review, or the PR’s target branch changed | Comments marked with the reviewed commit, never a verdict. If a push arrives in the instant before an approval, krelbot tries to withdraw it with a request for changes. Auto-merge can act first, so leave it off where that matters |
 
 Style nits are left out. A finding that does not map to a line in the diff goes in the review summary, because GitHub can reject the whole review over one bad line reference. The runner works out which lines those are. If GitHub still rejects the review, the proxy puts every finding in the summary.
 

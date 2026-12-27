@@ -73,7 +73,10 @@ async function signingKey(id: unknown): Promise<CryptoKey | undefined> {
     });
     if (!keys.size) throw new HttpError(502, "api_error", "could not fetch GitHub's signing keys");
   }
-  return keys.get(String(id));
+  const key = keys.get(String(id));
+  // The key may be new, and either on its way or not fetched yet.
+  if (!key && age <= 60_000) throw new HttpError(503, "overloaded_error", "unknown signing key; try again in a minute");
+  return key;
 }
 
 async function fetchKeys(): Promise<Map<string, CryptoKey>> {

@@ -96,7 +96,7 @@ export const withdrawal = (commit: string): Review => ({
   body: `Krelbot approved ${commit}, but the pull request changed at the same moment, or its state could not be confirmed. This withdraws the approval. Request \`krelbot\` again to review the current version.`,
 });
 
-const place = ({ path, line }: Finding) => (line === null ? path : `${path}:${line}`);
+const place = ({ path, line }: Finding) => shorten(line === null ? path : `${path}:${line}`, MAX_TEXT);
 
 const describe = ({ title, blocking, scenario, evidence, resolution }: Finding) =>
   [`**${blocking ? "Blocking" : "Minor"}: ${shorten(title, MAX_TEXT)}**`, shorten(scenario, MAX_TEXT), `**Evidence:** ${shorten(evidence, MAX_TEXT)}`, `**To resolve:** ${shorten(resolution, MAX_TEXT)}`].join("\n\n");

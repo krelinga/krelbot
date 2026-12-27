@@ -68,6 +68,7 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
     accessLifetime: 28800,
     refreshes: 0,
     reviewStatuses: [] as number[],
+    pullAvailable: true,
     keysAvailable: true,
     // Runs when GitHub receives a review.
     onReview: () => {},
@@ -106,10 +107,11 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
       case "https://api.github.com":
         if (call.headers.get("authorization") !== `Bearer ${world.accessToken}`) return new Response("{}", { status: 401 });
         if (!call.headers.get("user-agent")) return new Response("{}", { status: 403 });
-        if (call.method === "GET" && url.pathname === "/repos/krelinga/example/pulls/7") return Response.json(world.pull);
+        if (call.method === "GET" && url.pathname === "/repos/krelinga/example/pulls/7") return Response.json(world.pull, { status: world.pullAvailable ? 200 : 500 });
         if (call.method === "POST" && url.pathname === "/repos/krelinga/example/pulls/7/reviews") {
+          const status = world.reviewStatuses.shift() ?? 200;
           world.onReview();
-          return Response.json({ html_url: "https://github.com/review" }, { status: world.reviewStatuses.shift() ?? 200 });
+          return Response.json({ html_url: "https://github.com/review" }, { status });
         }
         return new Response("{}", { status: 404 });
       case "https://api.anthropic.com":

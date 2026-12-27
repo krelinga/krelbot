@@ -73,7 +73,7 @@ async function callClaude(request: Request, env: Env): Promise<Response> {
 async function postReview(request: Request, env: Env): Promise<Response> {
   const run = await identifyRun(request, env);
   const submission = parseSubmission(await request.json().catch(() => undefined));
-  const token = await logIn(env);
+  let token = await logIn(env);
   const pull = await getPullRequest(token, run.repository, run.pull);
   if (pull.state !== "open") throw refuse("the pull request is not open");
 
@@ -92,10 +92,15 @@ async function postReview(request: Request, env: Env): Promise<Response> {
       // Repositories dismiss an approval when a push follows it. A push just before it,
       // after we last looked, would leave it standing.
       if (event === "APPROVE") {
+        // Another run may have replaced the token since.
+        token = await logIn(env).catch(() => token);
         const current = await getPullRequest(token, run.repository, run.pull).catch(() => undefined);
         if (!current || isOutdated(current)) {
           response = await post(withdrawal(claim.commit));
-          if (!response.ok) throw new HttpError(502, "api_error", `could not withdraw an outdated approval: HTTP ${response.status}`);
+          if (!response.ok) {
+            console.error({ event: "could not withdraw an approval", repository: run.repository, pull: run.pull, run: run.id, status: response.status });
+            throw new HttpError(502, "api_error", `could not withdraw an outdated approval: HTTP ${response.status}`);
+          }
           event = "REQUEST_CHANGES";
         }
       }
