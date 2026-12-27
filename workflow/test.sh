@@ -47,6 +47,9 @@ CONFIG
   docker) echo "{ $image, \"remoteUser\": \"root\", \"features\": { \"ghcr.io/devcontainers/features/docker-in-docker:2\": {} } }" >"$config" ;;
   no-config) wanted='The repository has no dev container config*' ;;
   no-bash) echo '{ "image": "alpine" }' >"$config"; wanted='Commands do not run in the dev container. It needs bash.' ;;
+  flaky-setup) # Fails the first time. The mounted folder outlives the container.
+    mkdir "$RUNNER_TEMP/tries"
+    echo "{ $image, \"mounts\": [\"source=$RUNNER_TEMP/tries,target=/tries,type=bind\"], \"postCreateCommand\": \"ls /tries | grep . || { sudo touch /tries/1; exit 1; }\" }" >"$config" ;;
   broken-setup) echo "{ $image, \"postCreateCommand\": \"exit 1\" }" >"$config"; wanted='The dev container did not start, or its setup commands failed.' ;;
   missing-mount) echo "{ $image, \"mounts\": [\"source=/nas/media,target=/nas/media,type=bind\"] }" >"$config"
     wanted='The dev container did not start, or its setup commands failed.' ;;

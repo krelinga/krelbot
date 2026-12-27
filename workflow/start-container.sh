@@ -46,10 +46,13 @@ because 'The dev container did not start, or its setup commands failed.'
 # Nothing that the container prints may be taken for a command to the runner.
 resume=$(uuidgen)
 echo "::stop-commands::$resume"
+start() { devcontainer up "$@" >"$state/up.json" && jq -e '.outcome == "success"' "$state/up.json" >/dev/null; }
+# Setup downloads a lot, and any of it can fail for a moment. The second try gets a new
+# container, because it would not repeat the setup commands in the old one.
 status=0
-devcontainer up >"$state/up.json" || status=$?
+start || start --remove-existing-container || status=$?
 echo "::$resume::"
-((status == 0)) && jq -e '.outcome == "success"' "$state/up.json" >/dev/null || exit 1
+((status == 0)) || exit 1
 container=$(jq -er .containerId "$state/up.json")
 user=$(jq -er .remoteUser "$state/up.json")
 folder=$(jq -er .remoteWorkspaceFolder "$state/up.json")
