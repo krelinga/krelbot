@@ -229,7 +229,7 @@ The riskiest assumptions come first, and each milestone ends with something that
 1. **Prove the GitHub identity (done).** Create the app, authorize it as `krelbot`, and post both verdicts by script. Done when a request for changes blocks a test PR, and a later approval unblocks it and satisfies a branch rule requiring one approval.
 2. **Prove the review locally (done, [with limits](milestone-2.md)).** Run Claude Code in a dev container against saved PRs, some with known bugs, through a minimal Worker that swaps the token. Done when a full review streams through the Worker, the output is valid JSON, and the known bugs are found without excessive false alarms.
 3. **Build the proxy.** Extend the Worker with sessions, identity checks and review posting, and deploy it to Cloudflare. Done when a full review through the deployed Worker stays within the plan’s CPU limit, and requests with a wrong workflow, owner, PR or expired token are all refused in tests.
-4. **Connect the workflow.** Use this repository as the first one reviewed. Done when requesting `krelbot` here produces a real review.
+4. **Connect the workflow.** Use this repository as the first one reviewed. Done when requesting `krelbot` here produces a real review. Decide what to do when a dev container’s setup changes tracked files, because `review.sh` refuses to start then.
 5. **Add a second repository** and write the setup guide. Done when setup needs only the three documented steps.
 
 ## Follow-ups

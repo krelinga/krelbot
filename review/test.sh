@@ -82,8 +82,10 @@ answer '{"verdicts":[{"id":0,"holds":true,"blocking":true,"reason":"r"},{"id":0,
 expect_error 'do not match the findings'
 
 name='an incomplete verdict is an error, not an approval'
-answer '{"verdicts":[{"id":0}]}' >"$FAKE/reply2"
-expect_error 'incomplete'
+for verdict in '{"id":0,"blocking":true}' '{"id":0,"holds":true}'; do
+  answer "{\"verdicts\":[$verdict]}" >"$FAKE/reply2"
+  expect_error 'incomplete'
+done
 
 name='an incomplete finding is an error, not an approval'
 found '{"title":"t"}' >"$FAKE/reply1"
