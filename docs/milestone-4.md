@@ -103,7 +103,7 @@ Claude Code has a setting, [`CLAUDE_CODE_SHELL_PREFIX`](https://code.claude.com/
 - That user cannot open the container's checkout on the runner. Otherwise, a program that the container leaves there could give it root access.
 - File tools may only read the checkout. A Claude Code setting, `permissions.blockReadsOutsideWorkingDirectories`, blocked other paths in a test even with permission checks off.
 
-**Claude Code's version is not pinned, but its behavior is checked before every review.** It changes too often for a pinned version to stay current. Each run installs the newest version in its `stable` release channel, which is usually about a week behind the latest. Then it runs that version once with the real options, user and container, and a local stand-in for Anthropic that asks for a few fixed steps. The review goes ahead only if:
+**Claude Code's version is not pinned, but its behavior is checked before every review.** It changes too often for a pinned version to stay current. Each run installs the `latest` release, then runs it once with the real options, user and container, and a local stand-in for Anthropic that asks for a few fixed steps. The review goes ahead only if:
 
 - A command runs in the container, not on the runner
 - Reading a file in the checkout works, and reading one outside it is refused
@@ -112,7 +112,7 @@ Claude Code has a setting, [`CLAUDE_CODE_SHELL_PREFIX`](https://code.claude.com/
 
 Otherwise there is no review, and krelbot posts a comment that names the version and the failed check. In a trial without a container, this took less than a second, used no model calls, and noticed when the wrapper, the read limit and the hook protection were turned off.
 
-The check covers safety and basic function, not how good the reviews are. Each review therefore names the Claude Code version it used, so that a drop in quality can be traced. It also cannot recognize a malicious release.
+The check covers safety and basic function, not how good the reviews are. Each review therefore names the Claude Code version it used, so that a drop in quality can be traced. It also cannot recognize a malicious release, and with `latest` there is little time for others to notice one first.
 
 **All scripts and prompts come from `krelinga/krelbot`, at the workflow's own commit.** In this repository, the pull request has its own copy of `review.sh`, and running that would put its code on the runner. All other tools and actions are pinned, and nothing is cached, because another job in the pull request's workflow could fill the cache.
 
