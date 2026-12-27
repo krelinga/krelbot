@@ -1,6 +1,6 @@
 # Milestone 4: connect the workflow
 
-Dec 27, 2026. This is the accepted plan and the reasons for it. [design.md](design.md) has the decisions, and is the one to follow if they differ. [Build order](#build-order) lists the steps.
+Dec 27, 2026. Done. This is the plan, the reasons for it, and [what the tests showed](#what-the-tests-showed). [design.md](design.md) has the decisions, and is the one to follow if they differ. [Build order](#build-order) lists the steps.
 
 **Goal:** requesting `krelbot` on a pull request in this repository produces a real review, with builds and tests run in the repository's dev container.
 
@@ -51,7 +51,7 @@ This is accepted because only accounts that can push to the repository can open 
 
 **Code owner review limits what a pull request gains by changing its config.** If the owner has to review every file that sets up the container, a pull request that uses one to fake an approval still cannot merge without the owner. Those files are the config, its Dockerfile and Compose files, wherever they are, and any script that `initializeCommand` runs. There are two limits:
 
-- It does not stop an agent that uses the owner's login, which can bypass the review. So it starts to protect a repository only once author agents have their own account.
+- It does not stop an agent that uses the owner's login. GitHub [does not ask for the review](#setting-up-this-repository) on the owner's own pull requests, so krelbot's approval is enough to merge them. So it starts to protect a repository only once author agents have their own account.
 - It does not help where the container is already privileged, because code there needs no config change.
 
 **Where a faked approval would do real harm, make the owner the code owner of every file.** Requiring one approval is not enough, because the faked one counts. This works only once author agents have their own account, since the owner cannot approve pull requests opened from the owner's account.
@@ -165,15 +165,18 @@ Each step gets its own time limit, which together must fit within the session's 
 
 ## Setting up this repository
 
-This repository has no rulesets, and `krelbot` is not a collaborator yet. It needs:
+This was done on December 27, 2026. Other repositories need the same, except for the `v1` ruleset:
 
 - `krelbot` as a collaborator, and the app installed here (by the owner)
 - A ruleset on `main` that requires one approval and the `krelbot/review` check from the app, that dismisses stale approvals, and that blocks force pushes. Nobody can bypass it. If krelbot breaks and its fix cannot be merged, the owner turns this ruleset off, merges the fix, and turns it back on right away. Every pull request to `main` is unprotected in between.
 - A second ruleset on `main` that requires code owner review
+- A workflow file that calls the review, as in [the design](design.md#trigger)
 - A `CODEOWNERS` file that makes the owner responsible for `.github/`, `.devcontainer/`, `.devcontainer.json` and `CODEOWNERS` itself. This repository has no other files that set up its container.
 - A ruleset that protects the `v1` tag
 
-**One catch:** pull requests here are opened from the owner's account, and GitHub does not let authors approve their own. A change to `.github/` would then probably never get its code owner review. So the owner may bypass the second ruleset, on pull requests only. It is separate because a bypass covers everything in a ruleset.
+**Code owner review does nothing yet.** Pull requests here are opened from the owner's account, and GitHub does not let authors approve their own. Its documentation does not say what happens when the author is the only code owner, so [a test](https://github.com/krelinga/krelbot/pull/18) changed a file in `.github/`. Once krelbot had approved, GitHub reported the pull request as ready to merge, even with the owner's bypass turned off for a moment. So a change to these files merges like any other until author agents have [their own account](https://github.com/krelinga/krelbot/issues/12).
+
+The owner may bypass the second ruleset, on pull requests only. That was meant for this case, and turned out not to be needed. It is a ruleset of its own because a bypass covers everything in one.
 
 **A larger limit:** an author agent that uses the owner's login can do whatever the owner can. That includes bypassing code owner review, changing the rulesets, and moving `v1`. Until author agents have their own account, krelbot guards against their mistakes, not against one that sets out to avoid it.
 
@@ -184,7 +187,7 @@ Each step is its own pull request.
 1. **Change the proxy** (done) to approve only pull requests that target the default branch.
 2. **Change `review.sh` and the prompts** (done, tested without a container) to use the wrapper, the diff from the runner and two checkouts. Then run the evaluation again, more than once. The realistic case was already missed in two of four runs, so this checks that it does not get worse.
 3. **Build the workflow** (done) and [test it on the sandbox](#what-the-tests-showed), with a dev container.
-4. **Connect this repository,** and request `krelbot` on a real pull request.
+4. **Connect this repository** (done), and [request `krelbot`](https://github.com/krelinga/krelbot/pull/17) on a real pull request. Its first review went through the `v1` tag and took about two minutes.
 
 ## What the tests showed
 
@@ -225,7 +228,7 @@ Limits found on the way:
 ## Still to be proven
 
 - Reviews are as good with two checkouts as with one. The sandbox's pull requests were small, and too few to tell. If they are not, the second checkout is the first thing to drop. The diff and `CLAUDE.md` would then be read before the container starts, and setup that changes tracked files would be a problem again.
-- What GitHub does when the only code owner opens the pull request. Step 4 will show it.
+- Code owner review stops someone else's pull request. So far, only the owner opens them.
 
 ## Decisions
 

@@ -259,7 +259,7 @@ This is accepted, because only accounts that can push to a repository can open P
 
 The workflow accepts no secrets, and repositories must not pass it any with `secrets: inherit`, because code that takes over the runner could read them.
 
-Where a faked approval would do real harm, make the owner the code owner of every file. Requiring one human approval is not enough, because the faked one counts. This works only once author agents have [their own account](https://github.com/krelinga/krelbot/issues/12): until then they use the owner’s login, which can bypass the review, and the owner cannot approve PRs opened from the owner’s own account.
+Where a faked approval would do real harm, make the owner the code owner of every file. Requiring one human approval is not enough, because the faked one counts. This works only once author agents have [their own account](https://github.com/krelinga/krelbot/issues/12): until then they use the owner’s login, GitHub does not ask for the code owner’s review on those PRs, and the owner cannot approve PRs opened from the owner’s own account.
 
 ### Risks and mitigations
 
@@ -283,7 +283,7 @@ The riskiest assumptions come first, and each milestone ends with something that
 1. **Prove the GitHub identity (done).** Create the app, authorize it as `krelbot`, and post both verdicts by script. Done when a request for changes blocks a test PR, and a later approval unblocks it and satisfies a branch rule requiring one approval.
 2. **Prove the review locally (done, [with limits](milestone-2.md)).** Run Claude Code in a dev container against saved PRs, some with known bugs, through a minimal Worker that swaps the token. Done when a full review streams through the Worker, the output is valid JSON, and the known bugs are found without excessive false alarms.
 3. **Build the proxy ([done](milestone-3.md)).** Extend the Worker with sessions, identity checks, review posting and [a check](#tying-an-approval-to-a-commit), and deploy it to Cloudflare. Done when a full review through the deployed Worker stays within the plan’s CPU limit, and requests with a wrong workflow, owner, PR or expired token are all refused in tests.
-4. **Connect the workflow ([in progress](milestone-4.md)).** Use this repository as the first one reviewed. Done when requesting `krelbot` here produces a real review, with builds and tests run in the dev container. Keep measuring the proxy’s CPU time.
+4. **Connect the workflow ([done](milestone-4.md)).** Use this repository as the first one reviewed. Done when requesting `krelbot` here produces a real review, with builds and tests run in the dev container.
 5. **Add a second repository** and write the setup guide. Done when setup needs only the three documented steps.
 
 ## Follow-ups
