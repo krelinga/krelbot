@@ -186,7 +186,8 @@ test("approves when nothing blocks, and requests changes when something does", a
     assert.equal(review.event, event);
     assert.equal(review.commit_id, "c0ffee");
     assert.deepEqual(world.states().splice(statesBefore), event === "APPROVE" ? ["in_progress", "success"] : ["failure"]);
-    const { output, ...check } = world.checks().at(-1)!;
+    const { id, output, ...check } = world.checks.at(-1) as Record<string, any>;
+    assert.equal(world.checks.length, index + 1, "left another check behind");
     assert.ok(output.title && output.summary);
     assert.deepEqual(check, {
       name: "krelbot/review",
@@ -311,7 +312,7 @@ test("gives no verdict if the pull request changed during the review", async (t)
     assert.equal(first.commit_id, "c0ffee");
     assert.equal(second.commit_id, undefined);
   }
-  assert.equal(world.checks().length, 0);
+  assert.equal(world.checks.length, 0);
 });
 
 test("reports a failed review without a verdict", async (t) => {
@@ -319,7 +320,7 @@ test("reports a failed review without a verdict", async (t) => {
   await world.start();
   await world.post("/v1/gh/reviews", identity(), { failed: "usage limit reached", checked: "x", findings: [] });
   const [review] = world.reviews();
-  assert.equal(world.checks().length, 0);
+  assert.equal(world.checks.length, 0);
   assert.equal(review.event, "COMMENT");
   assert.ok(review.body.includes("usage limit reached") && review.body.includes("not a verdict"));
 });
@@ -393,6 +394,7 @@ test("withdraws an approval if a push arrives just before it", async (t) => {
     if (status === 502) assert.match(await message(response), /could not withdraw/);
     assert.equal(world.states().filter((state) => state === "success").length, 0);
     if (status === 200) assert.equal(world.states().at(-1), "failure");
+    if (status === 200) assert.equal(world.checks.at(-1)!.conclusion, "failure");
   }
 });
 

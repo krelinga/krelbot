@@ -84,21 +84,29 @@ async function postReview(request: Request, env: Env): Promise<Response> {
 
   const isOutdated = (pull: PullRequest) => pull.head.sha !== claim.commit || pull.base.ref !== claim.base;
   const about = { repository: run.repository, pull: run.pull, run: run.id };
-  const post = (path: string, body: unknown) => github(token, "POST", `/repos/${run.repository}/${path}`, body);
+  const send = (method: "POST" | "PATCH", path: string, body: unknown) => github(token, method, `/repos/${run.repository}/${path}`, body);
   // Another run may replace the token at any time.
   const renewToken = async () => (token = await logIn(env).catch(() => token));
   // For everything except the review itself. The owner needs to know if this fails,
   // because GitHub may then show something that is not true.
-  const mustPost = async (what: string, path: string, body: unknown) => {
+  const mustSend = async (what: string, method: "POST" | "PATCH", path: string, body: unknown): Promise<Response> => {
     await renewToken();
-    const response = await post(path, body).catch((error) => String(error));
-    if (typeof response !== "string" && response.ok) return;
+    const response = await send(method, path, body).catch((error) => String(error));
+    if (typeof response !== "string" && response.ok) return response;
     const reason = typeof response === "string" ? response : `HTTP ${response.status}`;
     console.error({ event: `could not ${what}`, ...about, reason });
     throw new HttpError(502, "api_error", `could not ${what}: ${reason}`);
   };
-  const setCheck = (what: string, state: "pending" | "success" | "failure") =>
-    mustPost(what, "check-runs", writeCheck(state, claim.commit, `https://github.com/${run.repository}/pull/${run.pull}`));
+  // Finishes the check it started, if there is one. An unfinished check would go stale
+  // later, and might then count as the newest.
+  let checkId: number | undefined;
+  const setCheck = async (what: string, state: "pending" | "success" | "failure") => {
+    const check = writeCheck(state, `https://github.com/${run.repository}/pull/${run.pull}`);
+    const response = checkId
+      ? await mustSend(what, "PATCH", `check-runs/${checkId}`, check)
+      : await mustSend(what, "POST", "check-runs", { ...check, head_sha: claim.commit });
+    checkId ??= (await response.json<{ id: number }>().catch(() => undefined))?.id;
+  };
 
   const reviews = writeReview(submission, claim.commit, isOutdated(pull));
   let { event } = reviews[0];
@@ -117,7 +125,7 @@ async function postReview(request: Request, env: Env): Promise<Response> {
 
   let response: Response | undefined;
   for (const review of reviews) {
-    response = await post(`pulls/${run.pull}/reviews`, review);
+    response = await send("POST", `pulls/${run.pull}/reviews`, review);
     if (response.status !== 422) break;
   }
   if (!response?.ok) {
@@ -136,7 +144,7 @@ async function postReview(request: Request, env: Env): Promise<Response> {
     if (current && !isOutdated(current)) {
       await setCheck("mark the commit as approved", "success");
     } else {
-      await mustPost("withdraw an outdated approval", `pulls/${run.pull}/reviews`, withdrawal(claim.commit));
+      await mustSend("withdraw an outdated approval", "POST", `pulls/${run.pull}/reviews`, withdrawal(claim.commit));
       await setCheck("mark the commit as not approved", "failure");
       event = "REQUEST_CHANGES";
     }

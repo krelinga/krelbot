@@ -155,7 +155,8 @@ GitHub records which commit a review was for, but its docs do not say that an ap
 A check does not have this problem: it belongs to one commit, and a [required check must pass on the latest one](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks). So the proxy also posts a `krelbot/review` check on the commit it reviewed, and repositories require that check before merging. It passes when krelbot approves and fails when krelbot requests changes. If there is no verdict, the check is left alone. The proxy clears an earlier pass before it posts a verdict and sets a new one last, so a failure along the way leaves the commit without a pass. If it cannot clear the earlier pass, it posts no approval, but it still posts a request for changes. The check is normally in progress for only a few seconds; if it stays that way, re-request `krelbot`.
 
 - Each repository’s ruleset must accept the check only from krelbot’s app. Otherwise, anyone with write access can satisfy the rule with a commit status of the same name.
-- It has to be a check, not a commit status. In a test on a sandbox repository, GitHub credited checks posted on behalf of `krelbot` to the app, and the rule accepted them. It did not accept statuses posted the same way. The owner’s account could neither create nor change the app’s check.
+- It has to be a check, not a commit status. In [a test on a sandbox repository](https://github.com/krelinga/krelbot-sandbox/pull/2), GitHub credited checks posted on behalf of `krelbot` to the app, and the rule accepted them. It did not accept statuses posted the same way. The owner’s `gh` login could neither create nor change the app’s check. The same test showed why the check is needed: with dismissal of stale approvals turned off, an approval still counted after later pushes.
+- **The rule trusts the app, not only `krelbot`.** The app’s client ID is public, so while device flow is turned on, another collaborator can probably log in through the app and post a passing check as themselves. Turn device flow off whenever `krelbot` is not logging in. Without it, a login needs a client secret, and the app has none.
 - Require the check as well as an approval, not instead of one. A check belongs to a commit, so two PRs with the same head commit share it.
 - A check does not change when the PR’s target branch does, so the proxy still checks for that itself.
 - Once this works, decide whether withdrawing approvals is still worth keeping.
@@ -165,7 +166,7 @@ A check does not have this problem: it belongs to one commit, and a [required ch
 Authors will eventually be agents too, so GitHub’s own review states carry the conversation:
 
 - **Changes requested** means the author has work to do. Where approvals are required, it blocks merging until `krelbot` approves or someone dismisses the review.
-- **Re-requesting `krelbot`** means the author is ready for another look. A push alone does not start a review.
+- **Re-requesting `krelbot`** means the author is ready for another look. A push alone does not start a review, and neither does GitHub’s button to re-run a check.
 - **Approved** means krelbot has no blocking findings on that commit.
 - **Approved but still blocked** has two common causes. If `krelbot/review` has not passed on the latest commit, re-requesting `krelbot` is the fix. If it has, the PR touches files with a code owner, such as `.github/` or `.devcontainer/`. Re-requesting will not help then, so the author agent stops and asks a human to review.
 

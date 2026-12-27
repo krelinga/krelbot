@@ -80,8 +80,10 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
     onReview: () => {},
     anthropic: async (_: Call) => new Response("reply"),
     to: (part: string) => world.calls.filter(({ url }) => url.includes(part)),
-    checks: () => world.to("/check-runs").map(({ body }) => JSON.parse(body)),
-    states: () => world.checks().map(({ status, conclusion }) => (status === "completed" ? conclusion : status)),
+    // Every request to create or change a check, and the checks that result.
+    checkCalls: () => world.to("/check-runs").map(({ method, body }) => ({ method, ...JSON.parse(body) })),
+    checks: [] as Record<string, unknown>[],
+    states: () => world.checkCalls().map(({ status, conclusion }) => (status === "completed" ? conclusion : status)),
     reviews: () => world.to("/reviews").map(({ body }) => JSON.parse(body)),
     post: (path: string, token?: string, body: unknown = {}) =>
       runtime.dispatchFetch(`https://proxy.test${path}`, {
@@ -140,10 +142,14 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
           world.onReview();
           return Response.json({ html_url: "https://github.com/review" }, { status });
         }
-        if (call.method === "POST" && url.pathname === "/repos/krelinga/example/check-runs") {
-          const status = world.checkStatuses.shift() ?? 201;
+        const [, id] = /^\/repos\/krelinga\/example\/check-runs(?:\/(\d+))?$/.exec(url.pathname) ?? [undefined, null];
+        if (call.method === (id ? "PATCH" : "POST") && id !== null) {
+          const status = world.checkStatuses.shift() ?? 200;
           if (!status) throw new Error("connection lost");
-          return Response.json({}, { status });
+          if (status >= 400) return Response.json({}, { status });
+          if (!id) world.checks.push({ id: world.checks.length + 1 });
+          const check = world.checks[Number(id ?? world.checks.length) - 1];
+          return Response.json(Object.assign(check, JSON.parse(call.body)), { status });
         }
         return new Response("{}", { status: 404 });
       case "https://api.anthropic.com":

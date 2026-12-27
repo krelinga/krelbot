@@ -101,11 +101,10 @@ export const withdrawal = (commit: string): Review => ({
 //
 // The newest check with this name counts. GitHub credits checks to the app, which it
 // does not do for commit statuses.
-export const writeCheck = (state: "pending" | "success" | "failure", commit: string, url: string) => {
+export const writeCheck = (state: "pending" | "success" | "failure", url: string) => {
   const title = { pending: "Posting the review. If this stays, request krelbot again", success: "Found no blocking problems", failure: "Not approved; see the review" }[state];
   return {
     name: "krelbot/review",
-    head_sha: commit,
     details_url: url,
     output: { title, summary: `See [the pull request](${url}).` },
     ...(state === "pending" ? { status: "in_progress" } : { status: "completed", conclusion: state }),
