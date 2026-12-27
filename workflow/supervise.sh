@@ -4,9 +4,10 @@
 set -m # Gives each background job its own process group.
 bash -c "$1" </dev/null 2>&1 &
 command=$!
-{ read -r _; kill -KILL -- "-$command"; } >/dev/null 2>&1 &
+exec 2>/dev/null # Bash would add messages about its jobs to the command's output.
+{ read -r _; kill -KILL -- "-$command"; } &
 watcher=$!
 wait "$command"
 status=$?
-kill -KILL -- "-$command" "-$watcher" 2>/dev/null
+kill -KILL -- "-$command" "-$watcher"
 exit "$status"

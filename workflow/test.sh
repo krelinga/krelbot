@@ -11,10 +11,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 name=$1
 failures=0
 
-# expect WHAT WANTED GOT : WANTED is a pattern.
+# expect WHAT WANTED GOT : WANTED is the text itself, or a pattern.
 expect() {
   # shellcheck disable=SC2053 # A pattern on purpose.
-  if [[ $3 == $2 ]]; then echo "ok - $1"; else
+  if [[ $3 == "$2" || $3 == $2 ]]; then echo "ok - $1"; else
     failures=$((failures + 1))
     printf 'not ok - %s\n  wanted: %s\n  got: %s\n' "$1" "$2" "${3:0:2000}"
   fi
@@ -45,9 +45,9 @@ CONFIG
     printf 'services:\n  app:\n    image: debian:stable-slim\n    command: sleep infinity\n    volumes: ["..:/work/app"]\n  other:\n    image: nginx:alpine\n' \
       >"$repo/.devcontainer/compose.yml" ;;
   docker) echo "{ $image, \"remoteUser\": \"root\", \"features\": { \"ghcr.io/devcontainers/features/docker-in-docker:2\": {} } }" >"$config" ;;
-  no-config) rm "$config" wanted='The repository has no dev container config*' ;;
-  no-bash) echo '{ "image": "alpine" }' >"$config" wanted='Commands do not run in the dev container. It needs bash.' ;;
-  broken-setup) echo "{ $image, \"postCreateCommand\": \"exit 1\" }" >"$config" wanted='The dev container did not start, or its setup commands failed.' ;;
+  no-config) rm "$config"; wanted='The repository has no dev container config*' ;;
+  no-bash) echo '{ "image": "alpine" }' >"$config"; wanted='Commands do not run in the dev container. It needs bash.' ;;
+  broken-setup) echo "{ $image, \"postCreateCommand\": \"exit 1\" }" >"$config"; wanted='The dev container did not start, or its setup commands failed.' ;;
   taken-folder) echo "{ $image, \"workspaceMount\": \"source=\${localWorkspaceFolder},target=/opt/x,type=bind\", \"workspaceFolder\": \"/opt\" }" >"$config"
     wanted='*puts the repository in /opt. Krelbot needs that path on the runner too, where it already exists.' ;;
   odd-folder) echo "{ $image, \"workspaceMount\": \"source=\${localWorkspaceFolder},target=/a b,type=bind\", \"workspaceFolder\": \"/a b\" }" >"$config"
@@ -80,7 +80,7 @@ expect 'a command starts in the repository' "$folder" "$(run pwd)"
 expect 'standard output and errors keep their order' $'1\n2\n3' "$(run 'echo 1; echo 2 >&2; echo 3')"
 expect 'the exit code comes back' 7 "$(run 'exit 7' || echo $?)"
 expect 'quotes, line breaks and other characters survive' $'a "b" \'c\' $d \\e\nf é' "$(run $'cat <<\'X\'\na "b" \'c\' $d \\e\nf é\nX')"
-expect 'large output is complete' '7888896 300000' "$(run 'seq 1200000' | wc -c) $(run 'seq 300000' | tail -1)"
+expect 'large output is complete' '8488896 300000' "$(run 'seq 1200000' | wc -c) $(run 'seq 300000' | tail -1)"
 expect 'commands have no input to wait for' '' "$(run 'timeout 5 cat')"
 [[ $name == compose ]] || expect 'git works' '* Test' "$(run 'git log --oneline')"
 started=$(date +%s%N)
@@ -107,7 +107,7 @@ expect 'the user of Claude Code cannot become root' 'no' "$(as_claude sudo -n tr
 expect 'it cannot use Docker' 'no' "$(as_claude docker ps 2>/dev/null || echo no)"
 expect 'it cannot change the files that decide what runs' '' \
   "$(for f in "$ROOT_FILES" "$ROOT_FILES"/* /usr/lib /usr /etc/sudoers.d "$folder" "$folder/tracked" "$folder/.git/config" "$(dirname "$folder")" "$(command -v claude)"; do as_claude test ! -w "$f" || echo "$f"; done)"
-expect 'it can only pass on a command' '*command not found*' "$(as_claude sudo -n "$ROOT_FILES/run-in-container" '--help' 2>&1)"
+expect 'it can only pass on a command' '*command not found*' "$(as_claude sudo -n "$ROOT_FILES/run-in-container" '--help' 2>&1 < <(sleep 2))"
 
 # The reviewer's copy.
 expect "the reviewer's copy is clean" '' "$(git -C "$folder" status --porcelain)"
@@ -135,16 +135,17 @@ status=0
 "$here/check-claude.sh" || status=$?
 expect 'the check before each review passes' 0 "$status"
 if [[ $name == user ]]; then
-  # broken WHAT WANTED SED_EXPRESSION : break a copy of the scripts.
+  # broken WHAT WANTED SED_EXPRESSION : break a copy of the scripts, and start the check.
   broken() {
-    rm -rf "$RUNNER_TEMP/broken"
-    mkdir "$RUNNER_TEMP/broken"
-    cp -R "$here" "$here/../review" "$RUNNER_TEMP/broken"
-    sed -i "$3" "$RUNNER_TEMP/broken/review/claude.sh"
-    ! cmp -s "$RUNNER_TEMP/broken/review/claude.sh" "$here/../review/claude.sh" || die "$3 changes nothing"
-    "$RUNNER_TEMP/broken/$(basename "$here")/check-claude.sh" >"$RUNNER_TEMP/log" 2>&1 || true
-    expect "the check notices $1" "*does not behave as krelbot needs: $2*" "$(<"$state/reason")"
+    local copy
+    copy=$(mktemp -d)
+    cp -R "$here" "$here/../review" "$copy"
+    sed -i "$3" "$copy/review/claude.sh"
+    ! cmp -s "$copy/review/claude.sh" "$here/../review/claude.sh" || die "$3 changes nothing"
+    RUNNER_TEMP=$copy "$copy/$(basename "$here")/check-claude.sh" >"$copy/log" 2>&1 &
+    copies+=("$copy") broke+=("$1") reasons+=("$2")
   }
+  copies=() broke=() reasons=()
   broken 'commands on the runner' 'it does not run commands in the dev container' 's/CLAUDE_CODE_SHELL_PREFIX=$wrapper/UNUSED=1/'
   broken 'refused commands' 'it does not run commands in the dev container' 's/--allowedTools Bash,/--allowedTools /'
   broken 'reads outside the checkout' 'it can read files outside the checkout' 's/--restricted //'
@@ -153,6 +154,10 @@ if [[ $name == user ]]; then
   broken 'tools that change files' 'it offers these tools: Bash, Edit*' 's/--tools Bash,/--tools Edit,Bash,/'
   broken 'a missing answer format' 'it *' 's/ --json-schema "$schema"//'
   broken 'an unknown option' 'it stopped early' 's/--safe-mode/--no-such-option/'
+  wait
+  for i in "${!copies[@]}"; do
+    expect "the check notices ${broke[i]}" "*does not behave as krelbot needs: ${reasons[i]}*" "$(<"${copies[i]}/krelbot/reason")"
+  done
 fi
 
 echo "$failures failed"

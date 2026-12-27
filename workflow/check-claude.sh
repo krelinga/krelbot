@@ -32,13 +32,14 @@ chmod -R a+rX "$work"
 container=container-$(random)
 in_container "echo $container >/tmp/$container"
 
+: >"$state/stand-in" # Or the loop below could read an earlier port.
 node "$here/stand-in.mjs" "$work" "$inside" "$outside" "$planted" "$container" >"$state/stand-in" &
 trap 'kill $!; rm -rf "$work"' EXIT
 for _ in {1..50}; do [[ ! -s $state/stand-in ]] || break; sleep 0.1; done
 
 status=0
 echo 'Follow the steps.' | ANTHROPIC_BASE_URL=http://127.0.0.1:$(head -1 "$state/stand-in") CLAUDE_CODE_OAUTH_TOKEN=made-up \
-  run_claude "$work/checkout" "$work/change" "$SHELL_WRAPPER" 90s \
+  run_claude "$work/checkout" "$work/change" "$SHELL_WRAPPER" 60s \
   '{"type":"object","required":["answer"],"properties":{"answer":{"type":"string"}}}' >"$state/check.json" || status=$?
 cat "$state/check.json" "$state/stand-in"
 
