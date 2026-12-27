@@ -9,10 +9,14 @@
 # and change/ (files the change adds or replaces). A case can instead name two
 # commits of this repository. If it has first-pass.json, that stands in for the
 # first pass, to test how the second one handles those findings.
+#
+# Each run's answers are kept in a new directory under results/. Read the findings
+# too: a case with a bug passes if a blocking finding is at the bug's location, even
+# if it describes something else.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-results=${KRELBOT_RESULTS:-$here/results}
+results=${KRELBOT_RESULTS:-$here/results}/$(date +%Y%m%d-%H%M%S)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -21,11 +25,10 @@ commit() { git -C "$1" add -A && git -C "$1" -c user.name=author -c user.email=a
 # prepare CASE_DIR REPO : build the repository to review, and set $base.
 prepare() {
   if jq -e .commits "$1/case.json" >/dev/null; then
-    git clone -q --no-checkout "$here/.." "$2"
-    git -C "$2" checkout -q "$(jq -r .commits.head "$1/case.json")"
-    # The reviewer must not find the later fix.
-    git -C "$2" remote remove origin
-    git -C "$2" for-each-ref --format='delete %(refname)' | git -C "$2" update-ref --stdin
+    # Fetch only this commit and its history, so that the later fix is not there.
+    git init -q -b main "$2"
+    git -C "$2" fetch -q --no-tags "$here/.." "$(jq -r .commits.head "$1/case.json")"
+    git -C "$2" checkout -q --detach FETCH_HEAD
     base=$(jq -r .commits.base "$1/case.json")
   else
     git init -q -b main "$2"
@@ -53,17 +56,19 @@ review() {
     KRELBOT_FIRST_PASS="$([[ ! -e $first_pass ]] || echo "$first_pass")" "$here/review.sh" "$@"
 }
 
-wrong=0
+wrong=0 number=0
 printf '%-26s %-8s %-16s %7s %6s %8s  %s\n' CASE RESULT VERDICT MINUTES TURNS "EST. USD" NOTE
 for name; do
-  dir=$here/cases/$name out=$results/$name repo=$work/$name note='' verdict=ERROR
-  rm -rf "$out" && mkdir -p "$out"
+  # Claude is told the directory's name, so it must not give away the answer.
+  number=$((number + 1))
+  dir=$here/cases/$name out=$results/$name repo=$work/$number/repo note='' verdict=ERROR
+  mkdir -p "$out" "$work/$number"
   prepare "$dir" "$repo"
   jq -r '"\(.title)\n\n\(.description)"' "$dir/case.json" >"$work/description"
   started=$SECONDS
   if review "$repo" "$base" "$work/description" "$out" 2>"$out/log"; then
     verdict=$(jq -r .event "$out/review.json")
-    # A right verdict for the wrong reason is still a miss.
+    # A right verdict without the known bug is still a miss.
     if [[ $(jq -r .expect "$dir/case.json") == REQUEST_CHANGES ]] &&
       ! jq -e --slurpfile case "$dir/case.json" '$case[0].bug as $bug | any(.findings[];
           .blocking and .path == $bug.path and
@@ -81,4 +86,5 @@ for name; do
   read -r turns cost <<<"$usage"
   printf '%-26s %-8s %-16s %7s %6s %8s  %s\n' "$name" "$result" "$verdict" $(((SECONDS - started + 30) / 60)) "$turns" "$cost" "$note"
 done
+echo "Answers: $results"
 ((wrong == 0)) || { echo "$wrong wrong"; exit 1; }

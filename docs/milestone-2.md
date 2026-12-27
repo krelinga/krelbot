@@ -2,9 +2,10 @@
 
 **Accepted on December 27, 2026**, after two evaluations through a local Worker:
 
-- **The subscription works through the proxy.** Claude Code sent its session token to the Worker, and Anthropic accepted the requests once the Worker had swapped in the real token. Every request in both evaluations succeeded.
+- **The subscription works through the proxy.** Claude Code sent its session token to the Worker, and Anthropic accepted the requests once the Worker had swapped in the real token. The Worker's log showed no failed requests in either evaluation.
 - **The review finds real bugs, but not every time.** The five small cases gave the expected result in both runs. `milestone-1-first-draft`, the only realistic one, was rejected for its known bug in the first run and wrongly approved in the second, because the first pass did not notice the bug.
 - **The second pass can reject a false finding.** It did so in `false-problem`, which was added for the second run, by running the code.
+- **These runs gave the reviewer hints.** Each case was checked out in a directory with the case's name, such as `cleanup-deletes-everything` or `false-problem`, and Claude Code tells the model its directory. The findings describe bugs that were reproduced by running the code, but the runs do not show how the review does without the hints. This is now fixed, and the evaluation has not been repeated since.
 - **Not tested: a deployed Worker.** Whether the free plan's 10 ms of CPU time is enough is still unknown. Milestone 3 has to settle it.
 
 This milestone tests the assumptions about Claude that the [design](design.md) depends on:
@@ -17,7 +18,7 @@ This milestone tests the assumptions about Claude that the [design](design.md) d
 
 - `proxy/`: a minimal Worker. It accepts one fixed session token, replaces it with the Claude token and forwards the request to Anthropic. Milestone 3 adds real sessions.
 - `review/review.sh`: reviews one checkout. The first pass looks for problems, a second pass with fresh context tries to disprove them, and `decide.jq` turns what is left into a verdict. Any error means no verdict.
-- `review/evaluate.sh`: reviews every case in `review/cases/` and compares the results with what each case expects. To pass, a case with a bug must be rejected for that bug.
+- `review/evaluate.sh`: reviews every case in `review/cases/` and compares the results with what each case expects. To pass, a case with a bug must be rejected with a blocking finding at the bug's location. Read the findings as well, to check that they describe that bug. Each run's answers are kept under `review/results/`.
 
 The offline tests need no tokens: `review/test.sh`, and `npm test` in `proxy/`.
 
@@ -47,7 +48,7 @@ review/evaluate.sh                  # then all of them
 
 Reviews count against the subscription's usage limits. The cost column is Claude Code's estimate of API prices, useful for comparing cases; it is not billed.
 
-The reviewer runs with [permission checks turned off](design.md#permission-checks), so it can do anything your user can. `evaluate.sh` gives it an empty home directory and none of your shell's credentials, but it is not a sandbox. Only evaluate cases you trust, and run it as a non-root user.
+The reviewer runs with [permission checks turned off](design.md#permission-checks), so it can do anything your user can. `evaluate.sh` gives it an empty home directory and none of your shell's credentials, but it is not a sandbox: the reviewer and the code it runs could read `proxy/.dev.vars`, which holds the real Claude token. Only evaluate cases you trust, and run it as a non-root user.
 
 ## 3. Evaluate against Cloudflare
 

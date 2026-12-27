@@ -8,6 +8,8 @@
 # token, not a real Claude token). KRELBOT_FIRST_PASS can name a file with a
 # ready-made answer for the first pass, to test the second.
 #
+# Between the passes, REPO's tracked files are reset and HEAD is detached.
+#
 # Claude Code runs without permission checks, so run this only where the code under
 # review may do anything it likes. See "Permission checks" in docs/design.md.
 set -euo pipefail
@@ -24,23 +26,37 @@ die() { printf 'review.sh: %s\n' "$*" >&2; exit 1; }
 : "${ANTHROPIC_BASE_URL:?must point at the proxy}" "${CLAUDE_CODE_OAUTH_TOKEN:?must hold the session token}"
 repo=$(cd "$1" && pwd)
 base=$(git -C "$repo" rev-parse --verify "$2^{commit}")
+head=$(git -C "$repo" rev-parse HEAD)
 description=$(<"$3")
 mkdir -p "$4"
 out=$(cd "$4" && pwd)
 
-config=$(mktemp -d)
-trap 'rm -rf "$config"' EXIT
+git -C "$repo" diff --quiet HEAD || die "$repo has uncommitted changes"
+# 1 means there are differences. 0 means none, and anything else that git cannot
+# compare the commits, for example because the checkout is shallow.
+status=0
+git -C "$repo" diff --quiet "$base...$head" || status=$?
+((status == 1)) || die "there is no change to review between $base and $head"
+
+configs=$(mktemp -d)
+trap 'rm -rf "$configs"' EXIT
 
 # ask NAME SCHEMA_FILE <PROMPT : run one pass and write its answer to OUT_DIR/NAME.json.
-# Each pass starts fresh, with none of the repository's own Claude configuration.
+# Each pass gets new Claude configuration, never the repository's own, and the
+# original tracked files. Code run by the first pass can still affect the second in
+# other ways, such as through untracked files.
 ask() {
   local name=$1 schema
   schema=$(jq -c . "$here/$2")
+  git -C "$repo" checkout -qf --detach "$head"
+  mkdir "$configs/$name"
   (
     cd "$repo"
     # These would take precedence over the session token.
     unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
-    export CLAUDE_CONFIG_DIR=$config CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+    # The path would tell the second pass that it is being tested.
+    unset KRELBOT_FIRST_PASS
+    export CLAUDE_CONFIG_DIR=$configs/$name CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
     timeout "$TIMEOUT" claude -p --safe-mode --setting-sources user --strict-mcp-config \
       --tools Bash,Read,Grep,Glob --permission-mode bypassPermissions --no-session-persistence \
       --model "$MODEL" --max-budget-usd "$BUDGET" \
@@ -56,7 +72,7 @@ context() {
   printf '\n<project_guidance>\n'
   git -C "$repo" show "$base:CLAUDE.md" 2>/dev/null || echo "None."
   printf '</project_guidance>\n\n<pull_request_description>\n%s\n</pull_request_description>\n' "$description"
-  printf '\nTo see the change, run: git diff %s...HEAD\n\n' "$base"
+  printf '\nTo see the change, run: git diff %s...%s\n\n' "$base" "$head"
 }
 
 if [[ -n ${KRELBOT_FIRST_PASS-} ]]; then

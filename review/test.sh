@@ -15,6 +15,8 @@ cat >"$work/bin/claude" <<'CLAUDE'
 n=$(($(cat "$FAKE/calls") + 1)); echo "$n" >"$FAKE/calls"
 cat >"$FAKE/prompt$n"
 env >"$FAKE/env$n"
+cat CLAUDE.md >"$FAKE/seen$n"
+echo 'Edited by a pass' >CLAUDE.md
 cat "$FAKE/reply$n"
 CLAUDE
 chmod +x "$work/bin/claude"
@@ -34,7 +36,7 @@ found() { answer "$(jq -n '{checked: "c", findings: $ARGS.positional}' --jsonarg
 judged() { answer "$(jq -n '{verdicts: ($ARGS.positional | to_entries | map({id: .key, reason: "r"} + .value))}' --jsonargs "$@")"; }
 
 name=''
-run() { echo 0 >"$FAKE/calls"; rm -rf "$work/out"; PATH=$work/bin:$PATH "$here/review.sh" "$work/repo" "$base" "$work/description" "$work/out" 2>"$work/err"; }
+run() { echo 0 >"$FAKE/calls"; rm -rf "$work/out"; git -C "$work/repo" checkout -qf HEAD; PATH=$work/bin:$PATH "$here/review.sh" "$work/repo" "$base" "$work/description" "$work/out" 2>"$work/err"; }
 fail() { printf 'not ok - %s: %s\n' "$name" "$1"; cat "$work/err"; exit 1; }
 # expect FILTER : the review must exist and match.
 expect() { run || fail "review.sh failed"; jq -e "$1" "$work/out/review.json" >/dev/null || fail "$(cat "$work/out/review.json")"; printf 'ok - %s\n' "$name"; }
@@ -72,13 +74,44 @@ expect '.event == "REQUEST_CHANGES" and (.findings | length) == 1 and .refuted =
 
 name='a missing verdict is an error, not an approval'
 judged "$holds" >"$FAKE/reply2"
-expect_error 'no verdict for finding 1'
+expect_error 'do not match the findings'
+
+name='two verdicts for one finding are an error, not an approval'
+found "$(finding true)" >"$FAKE/reply1"
+answer '{"verdicts":[{"id":0,"holds":true,"blocking":true,"reason":"r"},{"id":0,"holds":false,"blocking":false,"reason":"r"}]}' >"$FAKE/reply2"
+expect_error 'do not match the findings'
+
+name='an incomplete verdict is an error, not an approval'
+answer '{"verdicts":[{"id":0}]}' >"$FAKE/reply2"
+expect_error 'incomplete'
+
+name='an incomplete finding is an error, not an approval'
+found '{"title":"t"}' >"$FAKE/reply1"
+judged "$holds" >"$FAKE/reply2"
+expect_error 'incomplete'
+
+name='the second pass gets the original files and new configuration'
+found "$(finding true)" >"$FAKE/reply1"
+expect '.event == "REQUEST_CHANGES"'
+grep -q 'Planted guidance' "$FAKE/seen2" || fail 'saw an edit made by the first pass'
+[[ $(grep ^CLAUDE_CONFIG_DIR= "$FAKE/env1") != "$(grep ^CLAUDE_CONFIG_DIR= "$FAKE/env2")" ]] || fail 'shared a configuration directory'
+
+name='no change to review is an error, not an approval'
+change_base=$base
+found >"$FAKE/reply1"
+base=HEAD
+expect_error 'no change to review'
+
+name='unrelated commits are an error, not an approval'
+base=$(git -C "$work/repo" -c user.name=t -c user.email=t@example.com commit-tree -m unrelated "$change_base^{tree}")
+expect_error 'no change to review'
+base=$change_base
 
 name='an API error is an error, not an approval'
 echo '{"is_error":true,"result":"usage limit reached"}' >"$FAKE/reply1"
 expect_error 'usage limit reached'
 
-name='an answer that does not fit the schema is an error'
+name='a reply without a structured answer is an error'
 echo '{"is_error":false,"result":"I would rather not"}' >"$FAKE/reply1"
 expect_error 'no usable answer'
 
