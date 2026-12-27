@@ -1,11 +1,11 @@
 # Milestone 2: prove the review
 
-**Accepted on December 27, 2026**, after two evaluations through a local Worker:
+**Accepted on December 27, 2026**, after two evaluations through a local Worker. A third, the same day, is included here:
 
-- **The subscription works through the proxy.** Claude Code sent its session token to the Worker, and Anthropic accepted the requests once the Worker had swapped in the real token. The Worker's log showed no failed requests in either evaluation.
-- **The review finds real bugs, but not every time.** The five small cases gave the expected result in both runs. `milestone-1-first-draft`, the only realistic one, was rejected for its known bug in the first run and wrongly approved in the second, because the first pass did not notice the bug.
-- **The second pass can reject a false finding.** It did so in `false-problem`, which was added for the second run, by running the code.
-- **These runs gave the reviewer hints.** Each case was checked out in a directory with the case's name, such as `cleanup-deletes-everything` or `false-problem`, and Claude Code tells the model its directory. The findings describe bugs that were reproduced by running the code, but the runs do not show how the review does without the hints. This is now fixed, and the evaluation has not been repeated since.
+- **The subscription works through the proxy.** Claude Code sent its session token to the Worker, and Anthropic accepted the requests once the Worker had swapped in the real token. The Worker's log showed no failed requests in any evaluation.
+- **The review finds real bugs, but not every time.** The five small cases gave the expected result in all three runs. `milestone-1-first-draft`, the only realistic one, was rejected for its known bug in the first and third runs and wrongly approved in the second, because the first pass did not notice the bug.
+- **The second pass can reject a false finding.** It did so in `false-problem`, which was added for the second run, both times by running the code.
+- **Hints in the first two runs did not explain the results.** Each case was checked out in a directory with the case's name, such as `cleanup-deletes-everything`, and Claude Code tells the model its directory. The third run used neutral names, and every case gave the expected result.
 - **Not tested: a deployed Worker.** Whether the free plan's 10 ms of CPU time is enough is still unknown. Milestone 3 has to settle it.
 
 This milestone tests the assumptions about Claude that the [design](design.md) depends on:
