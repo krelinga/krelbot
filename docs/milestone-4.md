@@ -58,7 +58,7 @@ Two kinds of config are refused before anything starts:
 - **`initializeCommand`.** Even a trusted one runs in the pull request's checkout, so it could start a script that the pull request has changed.
 - **Docker Compose,** at first. Its paths would point at the default branch's files.
 
-**Then the workflow checks the container itself.** There are too many ways to give a container control of the runner to look for each one in the config: `runArgs` alone accepts any Docker option, and features and images can add their own. So the workflow starts the container without its setup commands, and compares its actual settings with a short list of what is allowed. Only then does it run the setup commands, which are the first to run the pull request's code. The common `docker-in-docker` feature needs `privileged`, so repositories that use it are not supported.
+**Then the workflow checks the container itself.** There are too many ways to give a container control of the runner to look for each one in the config: `runArgs` alone accepts any Docker option, and features and images can add their own. So the workflow starts the container with an empty project directory and without its setup commands, and compares its actual settings with a short list of what is allowed. Only then does it copy in the pull request's files and run the setup commands. The directory has to be empty because some configs start project code as soon as the container starts. The common `docker-in-docker` feature needs `privileged`, so repositories that use it are not supported.
 
 **A pull request that changes the dev container is reviewed in the old one.** The new one is not tested, and the review says so. These changes need the owner's review anyway.
 
@@ -104,7 +104,7 @@ A repository adds one short file that calls `krelinga/krelbot/.github/workflows/
 
 1. Starts a session with the proxy, which returns the commit and base to review.
 2. Checks out that commit twice, and the default branch once.
-3. Builds and starts the dev container without any tokens, checks it, and runs its setup commands.
+3. Builds and starts the dev container without any tokens, checks it, copies in the pull request's files, and runs the setup commands.
 4. Runs `review.sh`.
 5. Posts the review. If an earlier step failed, it posts a comment saying so instead, whenever the proxy gave it a session.
 
@@ -117,7 +117,7 @@ Each step gets its own time limit, which together must fit within the session's 
 This repository has no rulesets, and `krelbot` is not a collaborator yet. It needs:
 
 - `krelbot` as a collaborator, and the app installed here (by the owner)
-- A ruleset on `main` that requires one approval and the `krelbot/review` check from the app, and that dismisses stale approvals. Nobody can bypass it. If krelbot breaks and its fix cannot be merged, the owner turns this ruleset off for that one pull request.
+- A ruleset on `main` that requires one approval and the `krelbot/review` check from the app, and that dismisses stale approvals. Nobody can bypass it. If krelbot breaks and its fix cannot be merged, the owner turns this ruleset off, merges the fix, and turns it back on right away. Every pull request to `main` is unprotected in between.
 - A second ruleset on `main` that requires code owner review
 - A `CODEOWNERS` file that makes the owner responsible for `.github/`, `.devcontainer/`, `.devcontainer.json` and `CODEOWNERS` itself
 - A ruleset that protects the `v1` tag
@@ -142,7 +142,7 @@ Each step is its own pull request.
     - One that adds `initializeCommand`, `privileged` and a mount, and changes the Dockerfile. None of it is used.
     - One that targets a branch with a hostile config. The proxy refuses it.
     - One whose code searches the container for the session token and tries to change the findings. It finds and changes nothing.
-- A default branch config stops the workflow if it uses `initializeCommand`, Docker Compose, `privileged`, the Docker socket, or a dangerous option in `runArgs`.
+- A default branch config stops the workflow if it uses `initializeCommand`, Docker Compose, `privileged`, the Docker socket, or a dangerous option in `runArgs`. If it also starts project code as soon as the container starts, none of that code runs.
 - The wrapper test fails when the wrapper is not used.
 - Setup that changes a tracked file does not stop the review.
 - Ten posted reviews stay within the free plan's 10 ms of CPU time, and average 7 ms or less. Otherwise the proxy moves to the paid plan. The only approval measured so far took 8 ms.
