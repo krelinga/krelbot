@@ -35,7 +35,7 @@ The owner runs it with the name of a repository. It looks at what is there, does
 
 **The rulesets come last,** and only once krelbot has approved a pull request in that repository. Nobody can bypass the one that requires krelbot, so if krelbot could not review there, for example because the dev container does not start on a runner, nothing could be merged.
 
-**The owner may bypass the other one,** which requires code owner review, on pull requests only. That is how this repository and Drydock's settings have it. Drydock's rules do not count an approval from whoever pushed last, so without a bypass the owner could not merge a pull request after pushing to it. It never skips krelbot.
+**The owner may bypass the other one,** which requires code owner review, on pull requests only. That is how this repository and Drydock's settings have it. It may not be needed once krelbot reviews everything, but it is a way out if the rules combine in a way nobody expected. It never skips krelbot.
 
 Other rules for the script:
 
@@ -83,14 +83,22 @@ That last point also means that [issue #20](https://github.com/krelinga/krelbot/
 
 Drydock's settings guide, [decided on December 23](https://github.com/krelinga/drydock/pull/306), covers every repository that Drydock works on, so `3d` too. It asks for the owner's approval on every pull request, by making the owner the code owner of every file. It has not been applied to `3d` yet, which has no rulesets and no `CODEOWNERS`.
 
-The two fit together: **krelbot reviews first, then the owner.** An agent requests the owner only after krelbot has approved, so the owner reads pull requests that already build, pass their tests and have no known blocking problems. Where Drydock's ruleset is in place, the script only has to add the one that requires krelbot.
+The two fit together: **krelbot reviews first, then the owner.** The owner then reads pull requests that already build, pass their tests and have no known blocking problems. Where Drydock's ruleset is in place, the script only has to add the one that requires krelbot.
+
+**The order depends on drafts.** GitHub [asks a code owner for a review](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners) as soon as a pull request opens, unless it is a draft. So the agent:
+
+1. Opens a draft and requests krelbot.
+2. Fixes what krelbot finds, and requests it again until it approves.
+3. Marks the pull request as ready, which makes GitHub ask the owner.
+
+After a later push, both have to approve again, krelbot first. The instructions that the script adds describe this for repositories where the owner owns every file.
 
 This also covers a weakness. `3d` gives its container full control of the runner, through Docker-in-Docker, so a pull request could [fake krelbot's approval](milestone-4.md#the-accepted-risk) without changing a protected file. It cannot fake the owner's.
 
 ### What has to change in `3d`
 
-- **Its instructions for agents.** Steps 7 and 8 of its `CLAUDE.md` say to request the owner once CI passes, and to count only the owner's reviews. An agent that follows them never asks krelbot, and ignores what it says. They become: request krelbot, fix what it finds, then request the owner.
-- **A leftover in the release workflow.** It can push an updated README to `main`, which the rulesets would block. It has never needed to, because every pull request already has to include that update. The step and its two mentions in `CLAUDE.md` can go.
+- **Its instructions for agents.** Steps 5, 7 and 8 of its `CLAUDE.md` say to open a pull request that is not a draft, to request the owner once CI passes, and to count only the owner's reviews. An agent that follows them never asks krelbot, and ignores what it says. They change to the order above.
+- **A leftover in the release workflow.** It can push an updated README to `main`, which the rulesets would block. It has never needed to, because every pull request already has to include that update. The step can go, with its mentions in `CLAUDE.md` and `docs/design/initial-design.md`.
 
 **Dependabot's pull requests need two approvals as well.** They change `.devcontainer/`, so they need the owner's in any case. Someone has to request krelbot on each one. Whether that should happen by itself is a question for later.
 
@@ -113,7 +121,11 @@ Each step is its own pull request in this repository, except where another one i
 1. **Write the script,** with offline tests against a stand-in for GitHub, as the proxy has. Then try it on the sandbox.
 2. **Create `krelbot-demo`** with the script, and its example pull requests.
 3. **Write the guide.**
-4. **Set up `3d`** by following only the guide, with the two changes above. Before turning its rulesets on, request krelbot on [an open Dependabot pull request](https://github.com/krelinga/3d/pull/30).
+4. **Set up `3d`** by following only the guide:
+    1. Merge the setup pull request, with `CODEOWNERS` and the two changes above.
+    2. Request krelbot on [an open Dependabot pull request](https://github.com/krelinga/3d/pull/30), before any ruleset can block it.
+    3. Apply Drydock's ruleset, as its guide describes. It needs `CODEOWNERS` to be merged first.
+    4. Run the script again, which adds the ruleset that requires krelbot.
 
 **Done when:**
 
@@ -121,13 +133,14 @@ Each step is its own pull request in this repository, except where another one i
 - Running the script again on a finished repository changes nothing.
 - The script notices and offers to repair a ruleset that was turned off, and a workflow file that was changed.
 - `3d` was set up by following the guide, and every gap that showed up is fixed in the guide or the script.
-- An author agent in `3d` took a pull request from the first request to krelbot's approval, and then requested the owner, using only the instructions in the repository.
+- An author agent in `3d` took a pull request from the first request to krelbot's approval, and then marked it ready for the owner, using only the instructions in the repository.
 - In `3d`, an agent's pull request that krelbot approved cannot be merged until the owner approves it too.
 
 ## Still to be proven
 
 - **A request from an app starts the workflow.** Until now, only the owner has requested krelbot.
 - **The `krelinga-drydock` app may request reviewers other than the owner.** It has only asked the owner so far.
+- **krelbot can review a draft.** Nothing in the workflow or the proxy rules it out, but it has not been tried.
 - **krelbot can review Dependabot's pull requests.** GitHub [treats workflows that Dependabot starts as if they came from a fork](https://docs.github.com/en/code-security/dependabot/troubleshooting-dependabot/troubleshooting-dependabot-on-github-actions), with a read-only token and no secrets. That probably also means without the identity token that krelbot needs. It is not clear whether that applies when the owner requests the review. If it does, the ruleset would block these pull requests for good, and the owner would have to make the same change in a pull request of their own.
 - **krelbot can review `3d` in the time it has.** Its build tools come in a separate image that every review downloads again.
 - **The owner's GitHub plan includes rulesets for private repositories.** GitHub answered a question about them without complaint, but none has been created. `3d` and the demo are public, so this milestone does not depend on it.
