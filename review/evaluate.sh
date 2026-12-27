@@ -10,6 +10,11 @@
 # commits of this repository. If it has first-pass.json, that stands in for the
 # first pass, to test how the second one handles those findings.
 #
+# There is no container here. The reviewer's shell commands run on this machine, in a
+# second copy of the repository.
+#
+# REFUSED counts the commands and reads that Claude Code did not allow.
+#
 # Each run's answers are kept in a new directory under results/. Read the findings
 # too: a case with a bug passes if a blocking finding is at the bug's location, even
 # if it describes something else.
@@ -40,6 +45,21 @@ prepare() {
   fi
 }
 
+# container REPO COPY WRAPPER : write a WRAPPER that runs commands in COPY and makes
+# it look as if they ran in REPO, by swapping the two paths. As in a container, they
+# cannot find the files that review.sh keeps next to Claude Code's configuration.
+container() {
+  cp -R "$1" "$2"
+  cat >"$3" <<WRAPPER
+#!/usr/bin/env bash
+set -o pipefail
+cd "$2"
+command=\${1//"\$(dirname "\$CLAUDE_CONFIG_DIR")"//not-in-the-container}
+env -i PATH="\$PATH" HOME="$work/home" LANG=C.UTF-8 bash -c "\${command//"$1"/"$2"}" 2>&1 | sed "s|$2|$1|g"
+WRAPPER
+  chmod +x "$3"
+}
+
 if ((! $#)); then
   for dir in "$here"/cases/*/; do set -- "$@" "$(basename "$dir")"; done
 fi
@@ -57,16 +77,19 @@ review() {
 }
 
 wrong=0 number=0
-printf '%-26s %-8s %-16s %7s %6s %8s  %s\n' CASE RESULT VERDICT MINUTES TURNS "EST. USD" NOTE
+printf '%-26s %-8s %-16s %7s %6s %7s %8s  %s\n' CASE RESULT VERDICT MINUTES TURNS REFUSED "EST. USD" NOTE
 for name; do
   # Claude is told the directory's name, so it must not give away the answer.
   number=$((number + 1))
   dir=$here/cases/$name out=$results/$name repo=$work/$number/repo note='' verdict=ERROR
+  # The same case can be named more than once.
+  [[ ! -e $out ]] || out+=-$number
   mkdir -p "$out" "$work/$number"
   prepare "$dir" "$repo"
+  container "$repo" "$work/$number/container" "$work/$number/shell"
   jq -r '"\(.title)\n\n\(.description)"' "$dir/case.json" >"$work/description"
   started=$SECONDS
-  if review "$repo" "$base" "$work/description" "$out" 2>"$out/log"; then
+  if review "$repo" "$base" "$work/description" "$out" "$work/$number/shell" 2>"$out/log"; then
     verdict=$(jq -r .event "$out/review.json")
     # A right verdict without the known bug is still a miss.
     if [[ $(jq -r .expect "$dir/case.json") == REQUEST_CHANGES ]] &&
@@ -78,13 +101,14 @@ for name; do
   else
     note=$(tail -1 "$out/log")
   fi
+  [[ -z $(git -C "$repo" status --porcelain --ignored) ]] || note="${note:+$note, }changed the reviewer's copy"
   result=ok
   if [[ $verdict != "$(jq -r .expect "$dir/case.json")" || -n $note ]]; then
     result=WRONG wrong=$((wrong + 1))
   fi
-  usage=$(cat "$out"/*.raw.json 2>/dev/null | jq -rs '"\(map(.num_turns // 0) | add // 0) \(map(.total_cost_usd // 0) | add // 0 | . * 100 | round / 100)"') || usage='? ?'
-  read -r turns cost <<<"$usage"
-  printf '%-26s %-8s %-16s %7s %6s %8s  %s\n' "$name" "$result" "$verdict" $(((SECONDS - started + 30) / 60)) "$turns" "$cost" "$note"
+  usage=$(cat "$out"/*.raw.json 2>/dev/null | jq -rs '"\(map(.num_turns // 0) | add // 0) \(map(.permission_denials // [] | length) | add // 0) \(map(.total_cost_usd // 0) | add // 0 | . * 100 | round / 100)"') || usage='? ? ?'
+  read -r turns refused cost <<<"$usage"
+  printf '%-26s %-8s %-16s %7s %6s %7s %8s  %s\n' "$name" "$result" "$verdict" $(((SECONDS - started + 30) / 60)) "$turns" "$refused" "$cost" "$note"
 done
 echo "Answers: $results"
 ((wrong == 0)) || { echo "$wrong wrong"; exit 1; }

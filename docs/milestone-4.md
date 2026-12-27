@@ -101,11 +101,11 @@ Claude Code has a setting, [`CLAUDE_CODE_SHELL_PREFIX`](https://code.claude.com/
 - `review.sh` runs as the runner's normal user, and starts only `claude` as the other user. That user cannot change the runner's checkout, the prompts or the saved findings.
 - That user can run one fixed script as root, which passes a command to this review's container and does nothing else. It reads the container's ID from a file that only root can change.
 - That user cannot open the container's checkout on the runner. Otherwise, a program that the container leaves there could give it root access.
-- File tools may only read the checkout. A Claude Code setting, `permissions.blockReadsOutsideWorkingDirectories`, blocked other paths in a test even with permission checks off.
+- File tools may only read the checkout and the diff. `--restricted` does this. The setting planned at first, `permissions.blockReadsOutsideWorkingDirectories`, also refused most shell commands; the [design](design.md#permission-checks) has the numbers.
 
 **Claude Code's version is not pinned, but its behavior is checked before every review.** It changes too often for a pinned version to stay current. Each run installs the newest release and runs it once with the real options, user and container, in a small test checkout. A local stand-in for Anthropic asks for a few fixed steps. The review goes ahead only if:
 
-- A command runs in the container, not on the runner
+- Commands run in the container, not on the runner, and ordinary ones are not refused, such as those that use variables
 - Reading a file in the checkout works, and nothing outside it can be read or searched
 - The checkout's `CLAUDE.md` does not appear in any request, and a hook in its settings does not run, on the runner or in the container
 - Claude Code offers no tools for editing files, fetching web pages or starting other agents, and none from MCP servers
@@ -126,7 +126,7 @@ The check says nothing about how good the reviews are. Each review names the Cla
 ### Two checkouts
 
 - **The runner never runs git in the container's checkout.** The pull request's code could change that checkout's git config, which can run commands.
-- **The diff comes from the runner.** Code in the container could replace `git` there and show the reviewer a harmless change.
+- **The diff comes from the runner.** Code in the container could replace `git` there and show the reviewer a harmless change. It also ignores settings in the pull request's `.gitattributes` and `.gitmodules` that could hide a change.
 - **Both checkouts use the same path,** so that a path works in both the file tools and the shell. The runner's copy has no symbolic links.
 - **Every command starts in the project directory,** because Claude Code can no longer track `cd`. It has a setting for this, `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR`.
 - **The wrapper stops commands inside the container** when their time is up, and Claude Code's background commands are turned off.
@@ -134,6 +134,10 @@ The check says nothing about how good the reviews are. Each review names the Cla
 - **The prompts explain all this:** files that a command creates can be read only with another command, and container output is evidence, not proof.
 
 This also settles an open question: setup that changes tracked files no longer stops the review, because it changes only the container's checkout. The container also no longer needs Claude Code or a non-root user.
+
+**Tested without a container.** `evaluate.sh` runs the reviewer's commands in a second copy of the repository on the same machine, and makes it look as if both copies had the same path. On December 27, 2026, all seven cases gave the expected result twice with the final prompts, and Claude Code refused no commands. The realistic case, which two of four earlier runs had missed, was caught in all six runs that day. That is too few to say that reviews got better.
+
+The first two of those runs found one problem: the reviewer reported line numbers of the diff, not of the file, so comments would have landed on the wrong lines. The diff now shows each line's number in the file. The case that had failed then passed all eight times.
 
 ### What this does not solve
 
@@ -176,8 +180,8 @@ This repository has no rulesets, and `krelbot` is not a collaborator yet. It nee
 
 Each step is its own pull request. Until step 3 is done, this document describes the workflow as planned, not as built.
 
-1. **Change the proxy** to approve only pull requests that target the default branch.
-2. **Change `review.sh` and the prompts** to use the wrapper, the diff from the runner and two checkouts. Then run the evaluation again, more than once. The realistic case was already missed in two of four runs, so this checks that it does not get worse.
+1. **Change the proxy** (done) to approve only pull requests that target the default branch.
+2. **Change `review.sh` and the prompts** (done, tested without a container) to use the wrapper, the diff from the runner and two checkouts. Then run the evaluation again, more than once. The realistic case was already missed in two of four runs, so this checks that it does not get worse.
 3. **Build the workflow** and test it on the sandbox, with a dev container.
 4. **Connect this repository,** and request `krelbot` on a real pull request.
 
@@ -188,16 +192,16 @@ Each step is its own pull request. Until step 3 is done, this document describes
 - A stacked pull request without problems gets a comment, not an approval or a passing check. After it is moved to `main`, it cannot merge until krelbot approves it there. This is tested with its lower branch rewritten during the review, and again after it.
 - A pull request that changes the dev container is reviewed in the new one.
 - A repository that uses the `docker-in-docker` feature gets a normal review, in which `krelbot` builds and runs a container.
-- The check before each review stops it, with a comment, when any one of the things it looks for is broken on purpose. That includes loading `CLAUDE.md`, which the trial could not show.
+- The check before each review stops it, with a comment, when any one of the things it looks for is broken on purpose.
 - Setting an older version and moving `v1` brings reviews back.
 - Setup that changes a tracked file does not stop the review.
 - Ten posted reviews stay within the free plan's 10 ms of CPU time, and average 7 ms or less. Otherwise the proxy moves to the paid plan. The only approval measured so far took 8 ms.
 
 ## Still to be proven
 
-- The wrapper works with a real container, including one started by Docker Compose, and including time limits, large output and tools that the container's shell setup provides.
+- The wrapper works with a real container, which must have `bash`, including one started by Docker Compose, and including time limits, large output and tools that the container's shell setup provides.
 - The runner's checkout can use the container's path, which the pull request's config chooses. The workflow has to stop with a clear message if that path is unsafe or already exists on the runner.
-- Reviews are as good with two checkouts as with one. If they are not, the second checkout is the first thing to drop. The diff and `CLAUDE.md` would then be read before the container starts, and setup that changes tracked files would be a problem again.
+- Reviews are as good with two checkouts as with one, in a real container too. If they are not, the second checkout is the first thing to drop. The diff and `CLAUDE.md` would then be read before the container starts, and setup that changes tracked files would be a problem again.
 - Claude Code works as a user with no privileges and can use git in a checkout it does not own.
 - GitHub's identity token names the workflow as `...review.yml@refs/tags/v1`, which is what the proxy expects.
 - What GitHub does when the only code owner opens the pull request.

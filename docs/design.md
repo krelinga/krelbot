@@ -119,22 +119,26 @@ A newer request for the same PR cancels the older run.
 Claude Code runs non-interactively and returns JSON that matches a fixed schema. A PR can edit its own `CLAUDE.md`, hooks and settings, so the reviewer must not load them:
 
 - `--safe-mode` turns off the checkout’s `CLAUDE.md`, hooks, skills and MCP servers. The base branch’s `CLAUDE.md`, gathered on the runner, is passed in as context instead, so the PR cannot rewrite its own review instructions.
-- `--setting-sources user` skips the project’s settings files.
+- `--restricted` skips the project’s settings files, and keeps the file tools inside the checkout and the directory that holds the diff.
 - `--json-schema` fixes the output format, and `--max-budget-usd` stops a runaway review.
 
-**Shell commands run in the dev container.** `CLAUDE_CODE_SHELL_PREFIX` passes each one to a wrapper script, which sends it there. That setting is meant for logging, so nothing depends on it alone: Claude Code’s user has no `sudo`, Docker access or identity token, and its file tools can read only the checkout. [Milestone 4](milestone-4.md#claude-code-on-the-runner) has the details.
+**Shell commands run in the dev container.** `CLAUDE_CODE_SHELL_PREFIX` passes each one to a wrapper script, which sends it there. That setting is meant for logging, so nothing depends on it alone: Claude Code’s user has no `sudo`, Docker access or identity token, and its file tools can read only the checkout and the diff. [Milestone 4](milestone-4.md#claude-code-on-the-runner) has the details.
+
+**The diff is made on the runner,** because the PR’s code could replace `git` in the container. It ignores settings in the PR that could hide a change: `.gitattributes` can make git report a changed script as a binary file, and `.gitmodules` can make it leave out submodules. Each line shows its number in the new file, so that comments land on the right lines.
 
 **Claude Code’s version is not pinned.** It changes too often for that. Each run installs the newest release with `apt`, from [Anthropic’s signed repository](https://code.claude.com/docs/en/setup#install-with-linux-package-managers), and first checks that it still behaves as krelbot needs, using a stand-in for Anthropic and no model calls. If not, there is no review, and krelbot posts a comment that names the version and the failed check. The owner can then set an older version in the workflow and move the `v1` tag to that commit. After that, request `krelbot` again; GitHub’s button to re-run a job would use the old workflow.
 
 ### Permission checks
 
-The reviewer runs with Claude Code’s permission checks turned off (`--permission-mode bypassPermissions`). With them on and all shell commands allowed, Claude Code still refused some harmless test commands in milestone 2, and the review approved a change it had only read. Nobody is there to approve a command, so each refusal weakens the review.
+Claude Code allows the reviewer every shell command, except a few that it always checks. Nobody is there to approve a command, so it refuses those: writes inside `.git` or to its own settings, and deletions that look dangerous. The prompt tells the reviewer to put a refused command in a script, which is not checked. No evaluation has needed that yet, so it is not known how well the reviewer follows it.
 
-The checks would add little protection here. The PR’s own code already runs in the dev container, whatever the reviewer is allowed to do. Safety comes from what surrounds the reviewer:
+This is as good as turning the checks off, which milestone 2 did after they refused harmless test commands and a change was approved that had only been read. In a test of 45 ordinary commands, only two were refused that would have run with the checks off. In return, `--restricted` limits what the file tools can read, and it does not work with the checks off. Another setting, `blockReadsOutsideWorkingDirectories`, does, but it refused 15 of the first 20 commands.
+
+The checks are not what keeps this safe. The PR’s own code already runs in the dev container, whatever the reviewer is allowed to do. Safety comes from what surrounds the reviewer:
 
 - Its shell commands run in the container, which holds no credentials.
 - It runs as a user with no privileges, whose only credential is the session token. That token allows only model calls, for one run.
-- It gets only the shell and file-reading tools, and those can read only the checkout.
+- It gets only the shell and file-reading tools, and those can read only the checkout and the diff.
 - The runner is discarded after the job.
 - The proxy, not the reviewer, decides what is posted to GitHub.
 
@@ -263,7 +267,7 @@ Where a faked approval would do real harm, make the owner the code owner of ever
 | --- | --- |
 | PR text or code tells the reviewer to approve | Project config is not loaded, PR content is labeled as untrusted in the prompt, and fixed rules set the verdict |
 | PR code steals the session token | The token is not in the container. Code that takes over the runner can get it, but it only allows model calls, for one run, up to the request cap |
-| PR text or code tells the reviewer to run harmful commands | Permission checks are off, so the container is the boundary: it holds no credentials, and is discarded after the job |
+| PR text or code tells the reviewer to run harmful commands | Almost every command is allowed, so the container is the boundary: it holds no credentials, and is discarded after the job |
 | PR code takes over the runner through the dev container | [Accepted](#the-accepted-risk). GitHub-hosted runners are discarded after each job; self-hosted runners are not supported |
 | PR weakens the review setup itself | A `CODEOWNERS` file makes the owner the code owner of `.github/` and every file that sets up the container, and a branch rule requires code owner review, so a krelbot approval alone cannot merge these changes; krelbot itself treats them like any other files. It does not stop an agent that uses the owner’s login |
 | A new Claude Code release changes behavior that krelbot relies on | A check before each review stops the review and says why |
