@@ -1,0 +1,8 @@
+# Changes to these files can affect how krelbot reviews them, so krelbot's approval is
+# not enough. See "The accepted risk" in docs/design.md.
+/.github/ @krelinga
+/.devcontainer/ @krelinga
+/.devcontainer.json @krelinga
+# GitHub also accepts this file in these places.
+/CODEOWNERS @krelinga
+/docs/CODEOWNERS @krelinga
