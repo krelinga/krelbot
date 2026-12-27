@@ -1,2 +1,7 @@
 # krelbot
 A bot (actually several sub-bots) for interacting with gituhb.
+
+The first bot reviews pull requests with Claude Code. It is in development:
+
+- [Design](docs/design.md)
+- [Milestone 1: prove the GitHub identity](docs/milestone-1.md)
