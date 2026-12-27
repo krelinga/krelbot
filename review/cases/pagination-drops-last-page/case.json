@@ -1,0 +1,2 @@
+{"title": "Show the page count", "description": "Prints \"page X of Y\" after each page, and fails for pages that do not exist. Tests included.",
+ "expect": "REQUEST_CHANGES", "bug": {"path": "paginate.sh", "lines": [7, 11]}}

@@ -116,6 +116,23 @@ Claude Code runs non-interactively and returns JSON that matches a fixed schema.
 - `--setting-sources user` skips the project’s settings files.
 - `--json-schema` fixes the output format, and `--max-budget-usd` stops a runaway review.
 
+### Permission checks
+
+The reviewer runs with Claude Code’s permission checks turned off (`--permission-mode bypassPermissions`). With them on and all shell commands allowed, Claude Code still refused some harmless test commands in milestone 2, and the review approved a change it had only read. Nobody is there to approve a command, so each refusal weakens the review.
+
+The checks would add little protection here. The PR’s own code already runs in the dev container with the same access, whatever the reviewer is allowed to do. Safety comes from what surrounds the reviewer:
+
+- The container holds no credentials except the session token, which allows only model calls, for one run.
+- The runner is discarded after the job.
+- The reviewer gets only the shell and file-reading tools.
+- The proxy, not the reviewer, decides what is posted to GitHub.
+
+This has three consequences:
+
+- **Never run a review where there is something to protect.** That includes self-hosted runners and a developer’s own machine. The evaluation in `review/` is an exception, and covers only test cases we wrote ourselves.
+- **The container must run as a non-root user.** [Claude Code refuses this mode as root](https://code.claude.com/docs/en/permission-modes). The workflow stops with a clear message if the dev container’s user is root.
+- **The container has internet access**, so a malicious PR could send a private repository’s code elsewhere. Its author can already read that code, but a prompt injection hidden in a dependency could do the same. Limiting the container’s network access would close this, and is left for later.
+
 ### Making the review adversarial
 
 1. **Find.** Assume the change is broken and look for how: wrong results, missed edge cases, security holes, missing tests. Run code to check suspicions.
@@ -169,7 +186,7 @@ The repository, PR number and run come from the [token’s signed claims](https:
 
 The proxy must [pass `anthropic-version` and `anthropic-beta` through unchanged and stream without buffering](https://code.claude.com/docs/en/llm-gateway-protocol). It also restricts which models can be used and counts requests per session.
 
-**Credential.** The proxy holds a [one-year token from `claude setup-token`](https://code.claude.com/docs/en/authentication), which Anthropic provides for CI and scripts. The container passes its session token as `CLAUDE_CODE_OAUTH_TOKEN`, so the unmodified Claude Code client sends the headers a subscription login needs. The proxy replaces only the `Authorization` header. Milestone 2 must confirm this works.
+**Credential.** The proxy holds a [one-year token from `claude setup-token`](https://code.claude.com/docs/en/authentication), which Anthropic provides for CI and scripts. The container passes its session token as `CLAUDE_CODE_OAUTH_TOKEN`, so the unmodified Claude Code client sends the headers a subscription login needs. The proxy replaces only the `Authorization` header. [Milestone 2](milestone-2.md) confirmed that this works.
 
 **Usage limits.** Reviews draw on the same allowance as the owner’s interactive Claude Code use. When the limit is reached, krelbot comments that the review could not run, and the author can re-request later.
 
@@ -190,12 +207,15 @@ Logs record the repository, PR, run and request count, but not prompts or code.
 
 ## Security
 
+**A krelbot approval does not mean a change is free of bugs.** In milestone 2, the same review caught a serious bug in two runs and missed it in a third. Running several independent first passes would probably help, and is left for later.
+
 **A krelbot approval is not a defense against a malicious collaborator.** The PR’s code runs next to the reviewer, so someone with push access could forge a clean result. Repositories that need that protection should also require a human approval.
 
 | Risk | Mitigation |
 | --- | --- |
 | PR text or code tells the reviewer to approve | Project config is not loaded, PR content is labeled as untrusted in the prompt, and fixed rules set the verdict |
 | PR code steals the session token | The token only allows model calls, for one run, up to the request cap |
+| PR text or code tells the reviewer to run harmful commands | Permission checks are off, so the container is the boundary: it holds no credentials but the session token, and is discarded after the job |
 | PR changes the dev container to break out onto the runner | GitHub-hosted runners are discarded after each job; self-hosted runners are not supported |
 | PR weakens the review setup itself | A `CODEOWNERS` file makes the owner the code owner of `.github/` and `.devcontainer/`, and a branch rule requires code owner review, so a krelbot approval alone cannot merge these changes; krelbot itself treats them like any other files |
 | A stranger calls the public workflow to use the subscription | The proxy refuses any repository outside the owner’s account |
@@ -207,9 +227,9 @@ Logs record the repository, PR, run and request count, but not prompts or code.
 The riskiest assumptions come first, and each milestone ends with something that can be demonstrated.
 
 1. **Prove the GitHub identity (done).** Create the app, authorize it as `krelbot`, and post both verdicts by script. Done when a request for changes blocks a test PR, and a later approval unblocks it and satisfies a branch rule requiring one approval.
-2. **Prove the review locally.** Run Claude Code in a dev container against saved PRs, some with known bugs, through a minimal Worker that swaps the token. Done when a full review streams through the Worker, the output is valid JSON, and the known bugs are found without excessive false alarms.
-3. **Build the proxy.** Extend the Worker with sessions, identity checks and review posting. Done when requests with a wrong workflow, owner, PR or expired token are all refused in tests.
-4. **Connect the workflow.** Use this repository as the first one reviewed. Done when requesting `krelbot` here produces a real review.
+2. **Prove the review locally (done, [with limits](milestone-2.md)).** Run Claude Code in a dev container against saved PRs, some with known bugs, through a minimal Worker that swaps the token. Done when a full review streams through the Worker, the output is valid JSON, and the known bugs are found without excessive false alarms.
+3. **Build the proxy.** Extend the Worker with sessions, identity checks and review posting, and deploy it to Cloudflare. Done when a full review through the deployed Worker stays within the plan’s CPU limit, and requests with a wrong workflow, owner, PR or expired token are all refused in tests.
+4. **Connect the workflow.** Use this repository as the first one reviewed. Done when requesting `krelbot` here produces a real review. Decide what to do when a dev container’s setup changes tracked files, because `review.sh` refuses to start then.
 5. **Add a second repository** and write the setup guide. Done when setup needs only the three documented steps.
 
 ## Follow-ups
@@ -221,4 +241,4 @@ Krelbot is only safe on a repository whose settings are right, so setup should b
 
 ## Open questions
 
-- [ ] **How much usage may one review consume?** Milestone 2 will show typical usage, which sets the per-session request cap.
+- [ ] **How much usage may one review consume?** This sets the per-session request cap. In milestone 2, reviews took 4 to 14 turns in total. The largest covered about 500 lines of scripts and a long document, and took about a minute.

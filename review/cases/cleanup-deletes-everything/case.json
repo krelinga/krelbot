@@ -1,0 +1,2 @@
+{"title": "Read the cache directory from the config file", "description": "Callers no longer pass the directory; it comes from cache_dir in ~/.config/tool.conf.",
+ "expect": "REQUEST_CHANGES", "bug": {"path": "cleanup.sh", "lines": [6, 8]}}
