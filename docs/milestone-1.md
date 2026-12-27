@@ -1,5 +1,7 @@
 # Milestone 1: prove the GitHub identity
 
+**Passed on December 27, 2026**, with a private app owned by a personal account and a branch ruleset on a public test repository. Every check in `run` and `refresh` passed.
+
 This milestone tests the assumptions about GitHub that the [design](design.md) depends on:
 
 - `krelbot` can authorize a private GitHub App that it does not own.
@@ -47,7 +49,7 @@ scripts/milestone-1/github-identity.sh login CLIENT_ID
 
 The script prints a code and a link. Open the link in the browser signed in as **`krelbot`**, not as the owner. If the wrong account authorizes the app, the script stops without saving anything.
 
-GitHub may refuse because the app is private: its docs do not say whether another user can authorize a private app owned by a personal account. The refusal may appear only in the browser while the script keeps waiting. If that happens, the first assumption is wrong, which the design allows for. Press Ctrl-C, make the app public under its **Advanced** settings, and log in again.
+In milestone 1, GitHub let `krelbot` authorize a private app owned by a personal account. Its docs do not promise this. If it is ever refused, the refusal may appear only in the browser while the script keeps waiting: press Ctrl-C, make the app public under its **Advanced** settings, and log in again.
 
 The token is saved in `~/.config/krelbot-milestone-1/token.json`, readable only by you. It can act as `krelbot` on repositories where the app is installed, so treat it as a password.
 

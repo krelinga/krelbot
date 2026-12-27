@@ -93,7 +93,7 @@ GitHub [attributes on-behalf-of actions to the user](https://docs.github.com/en/
 
 [Access tokens last 8 hours and refresh tokens 6 months](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens). Each refresh invalidates the previous pair, so the proxy needs durable storage and must refresh one at a time.
 
-Make the app private, so it can only be installed on the owner’s account. Milestone 1 must confirm three things with a test PR: `krelbot` can authorize a private app it does not own, its review clears the pending request, and its approval counts toward a required approval. If a private app refuses `krelbot`, make the app public; the proxy’s owner allowlist still keeps others out.
+Make the app private, so it can only be installed on the owner’s account. [Milestone 1](milestone-1.md) confirmed with a test PR that `krelbot` can authorize a private app it does not own, that its reviews clear the pending request, and that its approval counts toward a required approval.
 
 ## Review workflow
 
@@ -182,7 +182,7 @@ The proxy is a TypeScript Cloudflare Worker with SQLite-backed Durable Objects, 
 - **Long streams work.** Workers have [no hard time limit while the caller stays connected](https://developers.cloudflare.com/workers/platform/limits/), and waiting on Anthropic does not count as CPU time.
 - **Token refresh is safe.** One Durable Object owns the GitHub token pair and refreshes it one request at a time. A daily alarm keeps the refresh token from expiring unused.
 - **Sessions are isolated.** Each run gets its own Durable Object, holding its PR, commit, expiry and request count.
-- **Secrets** such as the Claude token and the app’s client secret are stored as Worker secrets.
+- **Secrets are few.** The Claude token is stored as a Worker secret. The app’s client secret is not needed, because `krelbot` authorizes the app through device flow, and [those tokens refresh without it](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens).
 
 The [free plan includes these Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) but allows only 10 ms of CPU time per request. The proxy therefore passes response streams through without parsing them. If that is still too tight, the paid plan starts at $5 a month.
 
@@ -206,7 +206,7 @@ Logs record the repository, PR, run and request count, but not prompts or code.
 
 The riskiest assumptions come first, and each milestone ends with something that can be demonstrated.
 
-1. **Prove the GitHub identity.** Create the app, authorize it as `krelbot`, and post both verdicts by script. Done when a request for changes blocks a test PR, and a later approval unblocks it and satisfies a branch rule requiring one approval.
+1. **Prove the GitHub identity (done).** Create the app, authorize it as `krelbot`, and post both verdicts by script. Done when a request for changes blocks a test PR, and a later approval unblocks it and satisfies a branch rule requiring one approval.
 2. **Prove the review locally.** Run Claude Code in a dev container against saved PRs, some with known bugs, through a minimal Worker that swaps the token. Done when a full review streams through the Worker, the output is valid JSON, and the known bugs are found without excessive false alarms.
 3. **Build the proxy.** Extend the Worker with sessions, identity checks and review posting. Done when requests with a wrong workflow, owner, PR or expired token are all refused in tests.
 4. **Connect the workflow.** Use this repository as the first one reviewed. Done when requesting `krelbot` here produces a real review.
