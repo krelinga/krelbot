@@ -28,7 +28,7 @@ Go to **Settings > Developer settings > GitHub Apps > New GitHub App** and set:
 | --- | --- |
 | GitHub App name | Any unused name, such as `krelbot-reviews` |
 | Homepage URL | `https://github.com/krelinga/krelbot` |
-| Expire user authorization tokens | On |
+| Expire user authorization tokens | On, if shown |
 | Enable Device Flow | On |
 | Webhook > Active | Off |
 | Repository permissions > Contents | Read-only |
@@ -47,7 +47,7 @@ scripts/milestone-1/github-identity.sh login CLIENT_ID
 
 The script prints a code and a link. Open the link in the browser signed in as **`krelbot`**, not as the owner. If the wrong account authorizes the app, the script stops without saving anything.
 
-If GitHub refuses because the app is private, that disproves the first assumption. Make the app public under its **Advanced** settings and try again. The design already allows for this.
+GitHub may refuse because the app is private: its docs do not say whether another user can authorize a private app owned by a personal account. The refusal may appear only in the browser while the script keeps waiting. If that happens, the first assumption is wrong, which the design allows for. Press Ctrl-C, make the app public under its **Advanced** settings, and log in again.
 
 The token is saved in `~/.config/krelbot-milestone-1/token.json`, readable only by you. It can act as `krelbot` on repositories where the app is installed, so treat it as a password.
 

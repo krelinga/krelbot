@@ -58,18 +58,18 @@ oauth() {
     --data-binary @- -w '\n%{http_code}' "$WEB$1") || die "could not reach $WEB"
   split_response "$response"
   if [[ $STATUS != 200 ]] || ! jq -e 'type == "object"' >/dev/null 2>&1 <<<"$BODY"; then
-    die "POST $WEB$1 returned HTTP $STATUS. Is the client ID right?"
+    die "POST $WEB$1 returned HTTP $STATUS ($(jq -r '.error? // "no reason given"' 2>/dev/null <<<"$BODY")). Check the client ID and that Device Flow is enabled."
   fi
 }
 
-# api TOKEN METHOD PATH [JSON_BODY]
+# api TOKEN METHOD PATH [JSON_BODY] : STATUS is 000 if GitHub could not be reached.
 api() {
   local response
   local args=(-sS --max-time 30 -X "$2" -w '\n%{http_code}'
     -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28')
   [[ -z ${4-} ]] || args+=(--data-binary @-)
   response=$(curl "${args[@]}" -H @<(printf 'Authorization: Bearer %s\n' "$1") \
-    "$API$3" <<<"${4-}") || die "could not reach $API"
+    "$API$3" <<<"${4-}") || response=$'{"message":"could not reach GitHub"}\n000'
   split_response "$response"
 }
 
@@ -105,7 +105,8 @@ load_token() {
   [[ -f $TOKEN_FILE ]] || die "not logged in; run: $0 login CLIENT_ID"
   local expires_at
   expires_at=$(token_field expires_at)
-  ((expires_at > $(date +%s) + 300)) || rotate_token
+  # Leave time for a whole run, including its 10-minute wait.
+  ((expires_at > $(date +%s) + 1800)) || rotate_token
   TOKEN=$(token_field access_token)
 }
 
@@ -154,6 +155,14 @@ cmd_refresh() {
   [[ -f $TOKEN_FILE ]] || die "not logged in; run: $0 login CLIENT_ID"
   local old
   old=$(token_field access_token)
+  api "$old" GET /user
+  if [[ $STATUS == 401 ]]; then
+    # Already expired, so its rejection would prove nothing. Start from a live token.
+    rotate_token
+    old=$(token_field access_token)
+    api "$old" GET /user
+  fi
+  [[ $STATUS == 200 ]] || die "could not confirm the current token works: HTTP $STATUS, $(api_error)"
   rotate_token
   TOKEN=$(token_field access_token)
   api "$TOKEN" GET /user
@@ -174,11 +183,13 @@ readonly PR_QUERY='query($owner: String!, $name: String!, $number: Int!) {
   } } }'
 
 PR=''
+# Returns 1 on a temporary failure, so that callers can retry.
 fetch_pr() {
   local body
   body=$(jq -n --arg query "$PR_QUERY" --arg owner "${REPO%/*}" --arg name "${REPO#*/}" \
     --argjson number "$NUMBER" '{$query, variables: {$owner, $name, $number}}')
   api "$TOKEN" POST /graphql "$body"
+  [[ $STATUS != 000 && $STATUS != 5?? ]] || return 1
   [[ $STATUS == 200 ]] || die "could not read the PR: HTTP $STATUS, $(api_error)"
   PR=$(jq -e '.data.repository.pullRequest | select(. != null) |
     .requested = [.reviewRequests.nodes[].requestedReviewer.login? // empty]' <<<"$BODY") ||
@@ -192,8 +203,7 @@ pr_is() { jq -e --arg me "$EXPECTED_LOGIN" "$1" >/dev/null <<<"$PR"; }
 pr_becomes() {
   local try
   for ((try = 1; try <= $1; try++)); do
-    fetch_pr
-    ! pr_is "$3" || return 0
+    if fetch_pr && pr_is "$3"; then return 0; fi
     sleep "$2"
   done
   return 1
@@ -225,7 +235,7 @@ cmd_run() {
   # Start from a state where only a missing approval blocks the PR. Otherwise the
   # later checks could pass or fail for unrelated reasons.
   pr_becomes 10 3 '.mergeable != "UNKNOWN" and .mergeStateStatus != "UNKNOWN"' ||
-    die "GitHub has not finished checking whether the PR can merge; try again"
+    die "GitHub is unreachable or has not finished checking whether the PR can merge; try again"
   require '.state == "OPEN" and (.isDraft | not)' "the PR must be open and not a draft"
   require '.isCrossRepository | not' "the PR must not come from a fork"
   require '.author.login != $me' "the PR must not be written by $EXPECTED_LOGIN"

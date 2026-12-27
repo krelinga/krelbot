@@ -11,7 +11,8 @@ mkdir "$work/bin"
 
 printf '#!/bin/sh\nexit 0\n' >"$work/bin/sleep"
 
-# The fake keeps the PR in pr.json and the valid token in valid-token.
+# The fake keeps the PR in pr.json and the valid token in valid-token. Scenarios
+# change its behavior through the other files that scenario() creates.
 cat >"$work/bin/curl" <<'FAKE'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -43,24 +44,29 @@ case $url in
     [[ -e $FAKE/polled ]] || { touch "$FAKE/polled"; reply 200 '{"error":"authorization_pending"}'; }
     issue ;;
 esac
-[[ $auth == "Authorization: Bearer $(cat "$FAKE/valid-token")" ]] || reply 401 '{"message":"Bad credentials"}'
+[[ $auth == "Authorization: Bearer $(cat "$FAKE/valid-token")" || -e $FAKE/old-tokens-work ]] || reply 401 '{"message":"Bad credentials"}'
 case $url in
   */user) reply 200 "{\"login\":\"$(cat "$FAKE/login")\"}" ;;
   */graphql)
+    if [[ -e $FAKE/flaky ]]; then
+      mv "$FAKE/flaky" "$FAKE/flaky-next"
+      reply 502 '<html>Bad Gateway</html>'
+    fi
+    [[ ! -e $FAKE/flaky-next ]] || mv "$FAKE/flaky-next" "$FAKE/flaky"
     # The owner re-requests the review some time after changes are requested.
-    if jq -e '.reviewDecision == "CHANGES_REQUESTED" and .reviewRequests.nodes == []' "$FAKE/pr.json" >/dev/null; then
+    if [[ -e $FAKE/changes-posted ]]; then
       polls=$(($(cat "$FAKE/polls") + 1)); echo "$polls" >"$FAKE/polls"
-      ((polls < 5)) || edit_pr '.reviewRequests.nodes = [{requestedReviewer:{login:"krelbot"}}]'
+      ((polls != $(cat "$FAKE/rerequest-after"))) || edit_pr '.reviewRequests.nodes = [{requestedReviewer:{login:"krelbot"}}]'
     fi
     reply 200 "$(jq -c '{data:{repository:{pullRequest:.}}}' "$FAKE/pr.json")" ;;
   */repos/owner/repo/pulls/7/reviews)
     [[ $(jq -r .commit_id <<<"$body") == abc123 ]] || reply 422 '{"message":"wrong commit"}'
-    if [[ $(jq -r .event <<<"$body") == APPROVE ]]; then
-      edit_pr --slurpfile after "$FAKE/after-approval.json" '. + $after[0] | .reviewRequests.nodes = []'
-    else
-      edit_pr '.reviewDecision = "CHANGES_REQUESTED" | .reviewRequests.nodes = []'
-    fi
-    reply 200 '{"user":{"login":"krelbot"}}' ;;
+    case $(jq -r .event <<<"$body") in
+      REQUEST_CHANGES) edit_pr -f "$FAKE/on-changes.jq"; touch "$FAKE/changes-posted" ;;
+      APPROVE) edit_pr -f "$FAKE/on-approval.jq"; rm -f "$FAKE/changes-posted" ;;
+      *) reply 422 '{"message":"unexpected event"}' ;;
+    esac
+    reply 200 "{\"user\":{\"login\":\"$(cat "$FAKE/reviewer")\"}}" ;;
 esac
 reply 404 '{"message":"Not Found"}'
 FAKE
@@ -76,7 +82,10 @@ scenario() {
   echo 0 >"$FAKE/polls"
   echo krelbot >"$FAKE/login"
   : >"$FAKE/valid-token"
-  echo '{"reviewDecision":"APPROVED","mergeStateStatus":"CLEAN"}' >"$FAKE/after-approval.json"
+  echo krelbot >"$FAKE/reviewer"
+  echo 5 >"$FAKE/rerequest-after"
+  echo '.reviewDecision = "CHANGES_REQUESTED" | .reviewRequests.nodes = []' >"$FAKE/on-changes.jq"
+  echo '.reviewDecision = "APPROVED" | .mergeStateStatus = "CLEAN" | .reviewRequests.nodes = []' >"$FAKE/on-approval.jq"
   cat >"$FAKE/pr.json" <<'JSON'
 {"state":"OPEN","isDraft":false,"isCrossRepository":false,"headRefOid":"abc123",
  "mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","reviewDecision":"REVIEW_REQUIRED",
@@ -92,6 +101,13 @@ expect() {
   script "$@" || got=$?
   [[ $got == "$want" ]] || fail "$1 exited $got, expected $want"
   grep -qF -- "$text" "$FAKE/out" || fail "output lacks: $text"
+}
+# expect_failures COUNT DESCRIPTION ARGS... : exactly COUNT checks fail, all matching DESCRIPTION.
+expect_failures() {
+  local count=$1 description=$2
+  shift 2
+  expect 1 "$count check(s) failed" "$@"
+  [[ $(grep -c "^FAIL  $description" "$FAKE/out") == "$count" ]] || fail "expected $count failures of: $description"
 }
 ok() { passed=$((passed + 1)); printf 'ok - %s\n' "$name"; }
 
@@ -117,10 +133,60 @@ echo expired >"$FAKE/valid-token"
 expect 0 'All checks passed.' run owner/repo 7
 ok
 
+scenario expired-token-does-not-fake-a-rejection
+expect 0 'Logged in' login Iv1.abc
+echo expired >"$FAKE/valid-token"
+expect 0 'All checks passed.' refresh
+[[ $(cat "$FAKE/count") == 3 ]] || fail 'did not start from a live token'
+ok
+
+scenario old-token-still-works
+expect 0 'Logged in' login Iv1.abc
+touch "$FAKE/old-tokens-work"
+expect_failures 1 'the old token is rejected' refresh
+ok
+
+scenario temporary-errors-are-retried
+expect 0 'Logged in' login Iv1.abc
+touch "$FAKE/flaky"
+expect 0 'All checks passed.' run owner/repo 7
+ok
+
+scenario changes-do-not-register
+expect 0 'Logged in' login Iv1.abc
+echo '.reviewRequests.nodes = []' >"$FAKE/on-changes.jq"
+echo 15 >"$FAKE/rerequest-after"
+expect_failures 1 'the PR shows changes requested' run owner/repo 7
+ok
+
+scenario first-request-not-cleared
+expect 0 'Logged in' login Iv1.abc
+echo '.reviewDecision = "CHANGES_REQUESTED"' >"$FAKE/on-changes.jq"
+expect_failures 1 'the pending review request is cleared' run owner/repo 7
+ok
+
+scenario second-request-not-cleared
+expect 0 'Logged in' login Iv1.abc
+echo '.reviewDecision = "APPROVED" | .mergeStateStatus = "CLEAN"' >"$FAKE/on-approval.jq"
+expect_failures 1 'the second review request is cleared' run owner/repo 7
+ok
+
 scenario approval-does-not-count
 expect 0 'Logged in' login Iv1.abc
-echo '{}' >"$FAKE/after-approval.json"
-expect 1 'FAIL  the approval satisfies the branch rule' run owner/repo 7
+echo '.mergeStateStatus = "CLEAN" | .reviewRequests.nodes = []' >"$FAKE/on-approval.jq"
+expect_failures 1 'the approval satisfies the branch rule' run owner/repo 7
+ok
+
+scenario approved-but-still-blocked
+expect 0 'Logged in' login Iv1.abc
+echo '.reviewDecision = "APPROVED" | .reviewRequests.nodes = []' >"$FAKE/on-approval.jq"
+expect_failures 1 'the PR can now merge' run owner/repo 7
+ok
+
+scenario wrong-review-author
+expect 0 'Logged in' login Iv1.abc
+echo 'krelbot-reviews[bot]' >"$FAKE/reviewer"
+expect_failures 2 'the review is from krelbot' run owner/repo 7
 ok
 
 scenario no-branch-rule
