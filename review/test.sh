@@ -15,8 +15,8 @@ cat >"$work/bin/claude" <<'CLAUDE'
 n=$(($(cat "$FAKE/calls") + 1)); echo "$n" >"$FAKE/calls"
 cat >"$FAKE/prompt$n"
 env >"$FAKE/env$n"
-cat CLAUDE.md >"$FAKE/seen$n"
-echo 'Edited by a pass' >CLAUDE.md
+printf '%s\n' "$@" >"$FAKE/args$n"
+cp "$(grep -o '[^ ]*/pull-request.diff' "$FAKE/prompt$n")" "$FAKE/diff$n"
 cat "$FAKE/reply$n"
 CLAUDE
 chmod +x "$work/bin/claude"
@@ -29,6 +29,8 @@ base=$(git -C "$work/repo" rev-parse HEAD)
 echo 'Planted guidance' >"$work/repo/CLAUDE.md"
 save change
 echo 'A title' >"$work/description"
+printf '#!/bin/sh\n' >"$work/shell"
+chmod +x "$work/shell"
 
 answer() { jq -n --argjson a "$1" '{is_error: false, structured_output: $a}'; }
 finding() { jq -n --argjson b "$1" '{title: "t", path: "p", line: 1, blocking: $b, scenario: "s", evidence: "e", resolution: "r"}'; }
@@ -36,7 +38,7 @@ found() { answer "$(jq -n '{checked: "c", findings: $ARGS.positional}' --jsonarg
 judged() { answer "$(jq -n '{verdicts: ($ARGS.positional | to_entries | map({id: .key, reason: "r"} + .value))}' --jsonargs "$@")"; }
 
 name=''
-run() { echo 0 >"$FAKE/calls"; rm -rf "$work/out"; git -C "$work/repo" checkout -qf HEAD; PATH=$work/bin:$PATH "$here/review.sh" "$work/repo" "$base" "$work/description" "$work/out" 2>"$work/err"; }
+run() { echo 0 >"$FAKE/calls"; rm -rf "$work/out"; PATH=$work/bin:$PATH "$here/review.sh" "$work/repo" "$base" "$work/description" "$work/out" "$work/shell" 2>"$work/err"; }
 fail() { printf 'not ok - %s: %s\n' "$name" "$1"; cat "$work/err"; exit 1; }
 # expect FILTER : the review must exist and match.
 expect() { run || fail "review.sh failed"; jq -e "$1" "$work/out/review.json" >/dev/null || fail "$(cat "$work/out/review.json")"; printf 'ok - %s\n' "$name"; }
@@ -92,11 +94,59 @@ found '{"title":"t"}' >"$FAKE/reply1"
 judged "$holds" >"$FAKE/reply2"
 expect_error 'incomplete'
 
-name='the second pass gets the original files and new configuration'
+name='both passes get the diff, and each its own configuration'
 found "$(finding true)" >"$FAKE/reply1"
 expect '.event == "REQUEST_CHANGES"'
-grep -q 'Planted guidance' "$FAKE/seen2" || fail 'saw an edit made by the first pass'
+for n in 1 2; do
+  grep -q '^     1 +Planted guidance' "$FAKE/diff$n" || fail "pass $n did not get the diff"
+  grep -qx "CLAUDE_CODE_SHELL_PREFIX=$work/shell" "$FAKE/env$n" || fail "pass $n would run commands here"
+  grep -qx -e --restricted "$FAKE/args$n" || fail "pass $n could read any file"
+done
 [[ $(grep ^CLAUDE_CONFIG_DIR= "$FAKE/env1") != "$(grep ^CLAUDE_CONFIG_DIR= "$FAKE/env2")" ]] || fail 'shared a configuration directory'
+
+name='a missing shell wrapper is an error'
+mv "$work/shell" "$work/elsewhere"
+expect_error 'not a program'
+mv "$work/elsewhere" "$work/shell"
+
+name='the change cannot hide itself with git attributes'
+change=$(git -C "$work/repo" rev-parse HEAD)
+found >"$FAKE/reply1"
+echo '* binary' >"$work/repo/.gitattributes"
+save attributes
+expect '.event == "APPROVE"'
+grep -q '^     1 +Planted guidance' "$FAKE/diff1" || fail 'hid the change'
+
+name='the diff shows the line numbers of the new files'
+git -C "$work/repo" checkout -q --detach "$change"
+seq 30 >"$work/repo/a"
+printf 'one\ntwo' >"$work/repo/b"
+save numbers
+before=$(git -C "$work/repo" rev-parse HEAD)
+# Some of these lines look like headers in a diff.
+sed -i -e '2d' -e '10s/.*/++ b\/a/' -e '11a @@ -1 +1 @@' -e '25,26d' -e '29a -- x' "$work/repo/a"
+printf 'one\nthree' >"$work/repo/b"
+printf 'new\n\nfile\n' >"$work/repo/c"
+save numbered
+change_base=$base base=$before
+expect '.event == "APPROVE"'
+base=$change_base
+for file in a b c; do
+  # Every numbered line must be that line of the file.
+  awk -v file="$file" '/^diff /{in_file = $4 == "b/" file} in_file && /^ *[0-9]+ [+ ]/' "$FAKE/diff1" >"$work/numbered"
+  [[ -s $work/numbered ]] || fail "no numbers in $file"
+  while IFS= read -r numbered; do
+    read -r number _ <<<"$numbered"
+    [[ $(sed -n "${number}p" "$work/repo/$file") == "${numbered:8}" ]] || fail "$file: $numbered"
+  done <"$work/numbered"
+done
+[[ $(grep -c '^     3 +file' "$FAKE/diff1") == 1 ]] || fail 'the numbers of a new file are wrong'
+
+name='symbolic links are an error, because they could lead out of the checkout'
+ln -s /etc/passwd "$work/repo/link"
+save link
+expect_error 'symbolic links'
+git -C "$work/repo" checkout -q --detach "$change"
 
 name='no change to review is an error, not an approval'
 change_base=$base
