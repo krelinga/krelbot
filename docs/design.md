@@ -186,7 +186,7 @@ The repository, PR number and run come from the [token’s signed claims](https:
 
 The proxy must [pass `anthropic-version` and `anthropic-beta` through unchanged and stream without buffering](https://code.claude.com/docs/en/llm-gateway-protocol). It also restricts which models can be used and counts requests per session.
 
-**Credential.** The proxy holds a [one-year token from `claude setup-token`](https://code.claude.com/docs/en/authentication), which Anthropic provides for CI and scripts. The container passes its session token as `CLAUDE_CODE_OAUTH_TOKEN`, so the unmodified Claude Code client sends the headers a subscription login needs. The proxy replaces only the `Authorization` header. Milestone 2 must confirm this works.
+**Credential.** The proxy holds a [one-year token from `claude setup-token`](https://code.claude.com/docs/en/authentication), which Anthropic provides for CI and scripts. The container passes its session token as `CLAUDE_CODE_OAUTH_TOKEN`, so the unmodified Claude Code client sends the headers a subscription login needs. The proxy replaces only the `Authorization` header. [Milestone 2](milestone-2.md) confirmed that this works.
 
 **Usage limits.** Reviews draw on the same allowance as the owner’s interactive Claude Code use. When the limit is reached, krelbot comments that the review could not run, and the author can re-request later.
 
@@ -207,6 +207,8 @@ Logs record the repository, PR, run and request count, but not prompts or code.
 
 ## Security
 
+**A krelbot approval does not mean a change is free of bugs.** In milestone 2, the same review caught a serious bug in one run and missed it in the next. Running several independent first passes would probably help, and is left for later.
+
 **A krelbot approval is not a defense against a malicious collaborator.** The PR’s code runs next to the reviewer, so someone with push access could forge a clean result. Repositories that need that protection should also require a human approval.
 
 | Risk | Mitigation |
@@ -225,8 +227,8 @@ Logs record the repository, PR, run and request count, but not prompts or code.
 The riskiest assumptions come first, and each milestone ends with something that can be demonstrated.
 
 1. **Prove the GitHub identity (done).** Create the app, authorize it as `krelbot`, and post both verdicts by script. Done when a request for changes blocks a test PR, and a later approval unblocks it and satisfies a branch rule requiring one approval.
-2. **Prove the review locally.** Run Claude Code in a dev container against saved PRs, some with known bugs, through a minimal Worker that swaps the token. Done when a full review streams through the Worker, the output is valid JSON, and the known bugs are found without excessive false alarms.
-3. **Build the proxy.** Extend the Worker with sessions, identity checks and review posting. Done when requests with a wrong workflow, owner, PR or expired token are all refused in tests.
+2. **Prove the review locally (done, [with limits](milestone-2.md)).** Run Claude Code in a dev container against saved PRs, some with known bugs, through a minimal Worker that swaps the token. Done when a full review streams through the Worker, the output is valid JSON, and the known bugs are found without excessive false alarms.
+3. **Build the proxy.** Extend the Worker with sessions, identity checks and review posting, and deploy it to Cloudflare. Done when a full review through the deployed Worker stays within the plan’s CPU limit, and requests with a wrong workflow, owner, PR or expired token are all refused in tests.
 4. **Connect the workflow.** Use this repository as the first one reviewed. Done when requesting `krelbot` here produces a real review.
 5. **Add a second repository** and write the setup guide. Done when setup needs only the three documented steps.
 
@@ -239,4 +241,4 @@ Krelbot is only safe on a repository whose settings are right, so setup should b
 
 ## Open questions
 
-- [ ] **How much usage may one review consume?** Milestone 2 will show typical usage, which sets the per-session request cap.
+- [ ] **How much usage may one review consume?** This sets the per-session request cap. In milestone 2, reviews took 4 to 14 turns in total. The largest covered about 500 lines of scripts and a long document, and took about a minute.

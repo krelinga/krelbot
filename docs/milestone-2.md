@@ -1,5 +1,12 @@
 # Milestone 2: prove the review
 
+**Accepted on December 27, 2026**, after two evaluations through a local Worker:
+
+- **The subscription works through the proxy.** Claude Code sent its session token to the Worker, and Anthropic accepted the requests once the Worker had swapped in the real token. Every request in both evaluations succeeded.
+- **The review finds real bugs, but not every time.** The five small cases gave the expected result in both runs. `milestone-1-first-draft`, the only realistic one, was rejected for its known bug in the first run and wrongly approved in the second, because the first pass did not notice the bug.
+- **The second pass can reject a false finding.** It did so in `false-problem`, which was added for the second run, by running the code.
+- **Not tested: a deployed Worker.** Whether the free plan's 10 ms of CPU time is enough is still unknown. Milestone 3 has to settle it.
+
 This milestone tests the assumptions about Claude that the [design](design.md) depends on:
 
 - Claude Code works on a subscription when a proxy swaps in the real token.
@@ -57,4 +64,4 @@ Anyone who has the session token can use the subscription through a deployed Wor
 
 ## 4. Finish
 
-The milestone is done when every case gives the expected result through the deployed Worker. Record the usage per review in the design, to set the per-session request cap.
+The milestone was accepted without step 3 and with one case unreliable, as described at the top. Run the evaluation again after changing the prompts, the model or the proxy, and more than once, because results vary between runs.
