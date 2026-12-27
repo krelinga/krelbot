@@ -1,3 +1,4 @@
+# Every path here belongs to the owner.
 # Changes to these files can affect how krelbot reviews them, so krelbot's approval is
 # not enough. See "The accepted risk" in docs/design.md.
 /.github/ @krelinga
