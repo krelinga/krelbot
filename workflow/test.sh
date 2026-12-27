@@ -63,7 +63,7 @@ ATTACK
     wanted='The dev container did not start, or its setup commands failed.' ;;
   taken-folder) echo "{ $image, \"workspaceMount\": \"source=\${localWorkspaceFolder},target=/opt/x,type=bind\", \"workspaceFolder\": \"/opt\" }" >"$config"
     wanted='*puts the repository in /opt. Krelbot needs that path on the runner too, where /opt already exists.' ;;
-  home-folder) echo "{ $image, \"workspaceMount\": \"source=\${localWorkspaceFolder},target=/home/runner/.config/git,type=bind\", \"workspaceFolder\": \"/home/runner/.config/git\" }" >"$config"
+  home-folder) echo "{ $image, \"workspaceMount\": \"source=\${localWorkspaceFolder},target=/home/runner/settings,type=bind\", \"workspaceFolder\": \"/home/runner/settings\" }" >"$config"
     wanted='*where /home/runner already exists.' ;;
   odd-folder) echo "{ $image, \"workspaceMount\": \"source=\${localWorkspaceFolder},target=/a b,type=bind\", \"workspaceFolder\": \"/a b\" }" >"$config"
     wanted='*in a directory that krelbot cannot use*' ;;
