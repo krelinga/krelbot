@@ -96,6 +96,15 @@ export const withdrawal = (commit: string): Review => ({
   body: `Krelbot approved ${commit}, but the pull request changed at the same moment, or its state could not be confirmed. This withdraws the approval. Request \`krelbot\` again to review the current version.`,
 });
 
+// A status belongs to one commit, so a repository that requires this one cannot merge
+// a commit that krelbot has not passed.
+export const writeStatus = (event: "APPROVE" | "REQUEST_CHANGES", url: string) => ({
+  context: "krelbot/review",
+  state: event === "APPROVE" ? "success" : "failure",
+  description: event === "APPROVE" ? "Found no blocking problems" : "Not approved; see the review",
+  target_url: url,
+});
+
 const place = ({ path, line }: Finding) => shorten(line === null ? path : `${path}:${line}`, MAX_TEXT);
 
 const describe = ({ title, blocking, scenario, evidence, resolution }: Finding) =>

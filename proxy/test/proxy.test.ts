@@ -184,6 +184,28 @@ test("approves when nothing blocks, and requests changes when something does", a
     const review = world.reviews().at(-1);
     assert.equal(review.event, event);
     assert.equal(review.commit_id, "c0ffee");
+    assert.equal(world.statuses().length, index + 1);
+    const { description, ...status } = world.statuses().at(-1)!;
+    assert.deepEqual(status, {
+      commit: "c0ffee",
+      context: "krelbot/review",
+      state: event === "APPROVE" ? "success" : "failure",
+      target_url: "https://github.com/review",
+    });
+  }
+});
+
+test("says so if the commit status cannot be set", async (t) => {
+  const world = await createWorld(t);
+  // 0 loses the connection.
+  for (const code of [403, 0]) {
+    const claims = { run_id: String(code) };
+    await world.start(claims);
+    world.statusCode = code;
+    const response = await world.post("/v1/gh/reviews", identity(claims), clean);
+    assert.equal(response.status, 502);
+    assert.match(await message(response), /posted a review, but could not set the commit status/);
+    assert.equal((await world.post("/v1/gh/reviews", identity(claims), clean)).status, 409);
   }
 });
 
@@ -235,6 +257,7 @@ test("gives no verdict if the pull request changed during the review", async (t)
     assert.equal(first.commit_id, "c0ffee");
     assert.equal(second.commit_id, undefined);
   }
+  assert.equal(world.statuses().length, 0);
 });
 
 test("reports a failed review without a verdict", async (t) => {
@@ -242,6 +265,7 @@ test("reports a failed review without a verdict", async (t) => {
   await world.start();
   await world.post("/v1/gh/reviews", identity(), { failed: "usage limit reached", checked: "x", findings: [] });
   const [review] = world.reviews();
+  assert.equal(world.statuses().length, 0);
   assert.equal(review.event, "COMMENT");
   assert.ok(review.body.includes("usage limit reached") && review.body.includes("not a verdict"));
 });
@@ -298,11 +322,13 @@ test("withdraws an approval if a push arrives just before it", async (t) => {
     ["3", 200, () => { push(); world.accessToken = "replaced"; }],
     // Withdrawing fails, and the caller hears about it.
     ["4", 502, () => { push(); world.reviewStatuses = [500]; }],
+    ["5", 502, () => { push(); world.withdrawalLost = true; }],
   ] as const) {
     world.accessLifetime = run_id === "3" ? 60 : 28800;
     if (run_id === "3") await world.setSettings({ GITHUB_REFRESH_TOKEN: world.refreshToken });
     world.pull = original;
     world.pullAvailable = true;
+    world.reviewStatuses = [];
     world.onReview = () => {};
     await world.start({ run_id });
     world.onReview = onReview;
@@ -310,7 +336,19 @@ test("withdraws an approval if a push arrives just before it", async (t) => {
     const events = world.reviews().slice(-2).map(({ event }) => event);
     assert.deepEqual(events, ["APPROVE", "REQUEST_CHANGES"]);
     assert.equal(response.status, status, run_id);
+    if (status === 502) assert.match(await message(response), /could not withdraw/);
+    assert.equal(world.statuses().filter(({ state }) => state === "success").length, 0);
   }
+});
+
+test("keeps a good approval when another run replaces the GitHub token", async (t) => {
+  const world = await createWorld(t);
+  world.accessLifetime = 60;
+  await world.start();
+  world.onReview = () => (world.accessToken = "replaced");
+  assert.deepEqual(await (await world.post("/v1/gh/reviews", identity(), clean)).json(), { event: "APPROVE", url: "https://github.com/review" });
+  assert.equal(world.reviews().length, 1);
+  assert.equal(world.statuses()[0].state, "success");
 });
 
 test("posts nothing on a pull request that was closed", async (t) => {

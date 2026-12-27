@@ -4,6 +4,9 @@
 import { build } from "esbuild";
 import { convertV4MiniflareOptions, Miniflare, Response } from "miniflare";
 import { generateKeyPairSync, sign } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { Readable } from "node:stream";
+import { text } from "node:stream/consumers";
 import type { TestContext } from "node:test";
 
 const { outputFiles } = await build({
@@ -68,12 +71,15 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
     accessLifetime: 28800,
     refreshes: 0,
     reviewStatuses: [] as number[],
+    statusCode: 201,
+    withdrawalLost: false,
     pullAvailable: true,
     keysAvailable: true,
     // Runs when GitHub receives a review.
     onReview: () => {},
     anthropic: async (_: Call) => new Response("reply"),
     to: (part: string) => world.calls.filter(({ url }) => url.includes(part)),
+    statuses: () => world.to("/statuses/").map(({ url, body }) => ({ commit: url.split("/").at(-1), ...JSON.parse(body) })),
     reviews: () => world.to("/reviews").map(({ body }) => JSON.parse(body)),
     post: (path: string, token?: string, body: unknown = {}) =>
       runtime.dispatchFetch(`https://proxy.test${path}`, {
@@ -86,10 +92,27 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
     runtime: undefined as unknown as Miniflare,
   };
 
-  async function outside(request: Request): Promise<Response> {
-    const call = { method: request.method, url: request.url, headers: request.headers, body: await request.text() };
+  // Drops the connection if reply() throws.
+  async function outside(request: IncomingMessage, response: ServerResponse) {
+    const call: Call = {
+      method: request.method!,
+      url: `https://${request.headers.host}${request.url}`,
+      headers: new Headers(request.headers as Record<string, string>),
+      body: await text(request),
+    };
     world.calls.push(call);
-    const url = new URL(request.url);
+    try {
+      const { status, headers, body } = await reply(call);
+      response.writeHead(status, Object.fromEntries(headers));
+      if (body) Readable.fromWeb(body as never).on("error", () => response.destroy()).pipe(response);
+      else response.end();
+    } catch {
+      request.socket.destroy();
+    }
+  }
+
+  async function reply(call: Call): Promise<Response> {
+    const url = new URL(call.url);
     switch (url.origin) {
       case "https://token.actions.githubusercontent.com":
         if (!world.keysAvailable) return new Response("", { status: 500 });
@@ -109,15 +132,20 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
         if (!call.headers.get("user-agent")) return new Response("{}", { status: 403 });
         if (call.method === "GET" && url.pathname === "/repos/krelinga/example/pulls/7") return Response.json(world.pull, { status: world.pullAvailable ? 200 : 500 });
         if (call.method === "POST" && url.pathname === "/repos/krelinga/example/pulls/7/reviews") {
+          if (world.withdrawalLost && call.body.includes("withdraws the approval")) throw new Error("connection lost");
           const status = world.reviewStatuses.shift() ?? 200;
           world.onReview();
           return Response.json({ html_url: "https://github.com/review" }, { status });
+        }
+        if (call.method === "POST" && url.pathname.startsWith("/repos/krelinga/example/statuses/")) {
+          if (!world.statusCode) throw new Error("connection lost");
+          return Response.json({}, { status: world.statusCode });
         }
         return new Response("{}", { status: 404 });
       case "https://api.anthropic.com":
         return world.anthropic(call);
     }
-    return new Response(`unexpected request to ${request.url}`, { status: 599 });
+    return new Response(`unexpected request to ${call.url}`, { status: 599 });
   }
 
   const options = (changes: Record<string, unknown>) =>
@@ -140,7 +168,7 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
         SESSIONS: { className: "Session", useSQLite: true },
         GITHUB_LOGIN: { className: "GitHubLogin", useSQLite: true },
       },
-      outboundService: outside as never,
+      outboundService: { node: outside } as never,
     });
   const runtime = new Miniflare(options(settings));
   world.runtime = runtime;

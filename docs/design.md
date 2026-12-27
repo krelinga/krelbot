@@ -89,7 +89,7 @@ GitHub does not run `pull_request` workflows while a PR has merge conflicts, so 
 | Personal access token for `krelbot` | `krelbot` | Simple, but long-lived and broader than needed |
 | App acting on behalf of `krelbot` (recommended) | `krelbot`, with the app’s badge | Limited to what both the app and the user can do; the proxy must store a rotating token |
 
-GitHub [attributes on-behalf-of actions to the user](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-with-a-github-app-on-behalf-of-a-user), and the [create-review endpoint accepts these tokens](https://docs.github.com/en/rest/authentication/endpoints-available-for-github-app-user-access-tokens). The app needs Contents read and Pull requests write.
+GitHub [attributes on-behalf-of actions to the user](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-with-a-github-app-on-behalf-of-a-user), and the [create-review endpoint accepts these tokens](https://docs.github.com/en/rest/authentication/endpoints-available-for-github-app-user-access-tokens). The app needs Contents read, Pull requests write and Commit statuses write.
 
 [Access tokens last 8 hours and refresh tokens 6 months](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens). Each refresh invalidates the previous pair, so the proxy needs durable storage and must refresh one at a time.
 
@@ -150,13 +150,10 @@ Style nits are left out. A finding that does not map to a line in the diff goes 
 
 ### Tying an approval to a commit
 
-*Planned for milestone 3; not built yet.*
-
 GitHub records which commit a review was for, but its docs do not say that an approval counts only for that commit. A push that lands just before an approval could be merged without being reviewed. Withdrawing the approval afterwards can fail, or come too late.
 
-A commit status does not have this problem: it belongs to one commit, and a [required status must pass on the latest one](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks). So when krelbot approves, the proxy also sets a `krelbot/review` status on the commit it reviewed, and repositories require that status before merging.
+A commit status does not have this problem: it belongs to one commit, and a [required status must pass on the latest one](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks). So the proxy also sets a `krelbot/review` status on the commit it reviewed, and repositories require that status before merging. It passes when krelbot approves and fails when krelbot requests changes. If there is no verdict, the status is left alone.
 
-- The app needs Commit statuses write, in addition to its current permissions. Add it before `krelbot` authorizes the app again.
 - Each repository’s ruleset must accept the status only from krelbot’s app, because anyone with write access can set one.
 - A status does not change when the PR’s target branch does, so the proxy still checks for that itself.
 - Once this works, decide whether withdrawing approvals is still worth keeping.
@@ -241,7 +238,7 @@ The riskiest assumptions come first, and each milestone ends with something that
 
 1. **Prove the GitHub identity (done).** Create the app, authorize it as `krelbot`, and post both verdicts by script. Done when a request for changes blocks a test PR, and a later approval unblocks it and satisfies a branch rule requiring one approval.
 2. **Prove the review locally (done, [with limits](milestone-2.md)).** Run Claude Code in a dev container against saved PRs, some with known bugs, through a minimal Worker that swaps the token. Done when a full review streams through the Worker, the output is valid JSON, and the known bugs are found without excessive false alarms.
-3. **Build the proxy.** Extend the Worker with sessions, identity checks, review posting and [a commit status](#tying-an-approval-to-a-commit), and deploy it to Cloudflare. Done when a full review through the deployed Worker stays within the plan’s CPU limit, and requests with a wrong workflow, owner, PR or expired token are all refused in tests. Still to fix: a withdrawal that gets no reply should be logged with its PR, and a run should be told to try again, not that its token is invalid, when GitHub’s signing keys could not be fetched.
+3. **Build the proxy.** Extend the Worker with sessions, identity checks, review posting and [a commit status](#tying-an-approval-to-a-commit), and deploy it to Cloudflare. Done when a full review through the deployed Worker stays within the plan’s CPU limit, and requests with a wrong workflow, owner, PR or expired token are all refused in tests.
 4. **Connect the workflow.** Use this repository as the first one reviewed. Done when requesting `krelbot` here produces a real review. Decide what to do when a dev container’s setup changes tracked files, because `review.sh` refuses to start then. Also decide how to split the workflow into jobs: a PR’s dev container config can [run commands on the runner itself](https://containers.dev/implementors/json_reference/), so a single job would let the PR’s code request identity tokens and post its own review.
 5. **Add a second repository** and write the setup guide. Done when setup needs only the three documented steps.
 

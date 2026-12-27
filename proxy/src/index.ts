@@ -5,7 +5,7 @@ import { forward } from "./anthropic.ts";
 import type { Env } from "./env.ts";
 import { getPullRequest, github, logIn, type PullRequest } from "./github.ts";
 import { bearer, hex, HttpError, refuse, sha256 } from "./http.ts";
-import { parseSubmission, withdrawal, writeReview, type Review } from "./review.ts";
+import { parseSubmission, withdrawal, writeReview, writeStatus } from "./review.ts";
 import { identifyRun } from "./run.ts";
 
 export { GitHubLogin } from "./github.ts";
@@ -83,29 +83,41 @@ async function postReview(request: Request, env: Env): Promise<Response> {
   if (claim === "taken") throw new HttpError(409, "invalid_request_error", "this run's review was already sent to GitHub, but may not have been posted");
 
   const isOutdated = (pull: PullRequest) => pull.head.sha !== claim.commit || pull.base.ref !== claim.base;
-  const post = (review: Review) => github(token, "POST", `/repos/${run.repository}/pulls/${run.pull}/reviews`, review);
+  const about = { repository: run.repository, pull: run.pull, run: run.id };
+  const post = (path: string, body: unknown) => github(token, "POST", `/repos/${run.repository}/${path}`, body);
+  // Another run may replace the token at any time.
+  const renewToken = async () => (token = await logIn(env).catch(() => token));
+  // For what has to follow a review that is already posted. The owner needs to know if
+  // it fails, because GitHub then shows something that is not true.
+  const mustPost = async (what: string, path: string, body: unknown) => {
+    await renewToken();
+    const response = await post(path, body).catch((error) => String(error));
+    if (typeof response !== "string" && response.ok) return response;
+    const reason = typeof response === "string" ? response : `HTTP ${response.status}`;
+    console.error({ event: `could not ${what}`, ...about, reason });
+    throw new HttpError(502, "api_error", `posted a review, but could not ${what}: ${reason}`);
+  };
   let response: Response | undefined;
   for (const review of writeReview(submission, claim.commit, isOutdated(pull))) {
-    response = await post(review);
+    response = await post(`pulls/${run.pull}/reviews`, review);
     if (response.ok) {
       let event = review.event;
       // Repositories dismiss an approval when a push follows it. A push just before it,
       // after we last looked, would leave it standing.
       if (event === "APPROVE") {
-        // Another run may have replaced the token since.
-        token = await logIn(env).catch(() => token);
+        await renewToken();
         const current = await getPullRequest(token, run.repository, run.pull).catch(() => undefined);
         if (!current || isOutdated(current)) {
-          response = await post(withdrawal(claim.commit));
-          if (!response.ok) {
-            console.error({ event: "could not withdraw an approval", repository: run.repository, pull: run.pull, run: run.id, status: response.status });
-            throw new HttpError(502, "api_error", `could not withdraw an outdated approval: HTTP ${response.status}`);
-          }
+          response = await mustPost("withdraw an outdated approval", `pulls/${run.pull}/reviews`, withdrawal(claim.commit));
           event = "REQUEST_CHANGES";
         }
       }
-      console.log({ event: "review posted", repository: run.repository, pull: run.pull, run: run.id, verdict: event, requests: claim.requests });
-      return Response.json({ event, url: (await response.json<{ html_url: string }>()).html_url });
+      const { html_url: url } = await response.json<{ html_url: string }>();
+      if (event !== "COMMENT") {
+        await mustPost("set the commit status", `statuses/${claim.commit}`, writeStatus(event, url));
+      }
+      console.log({ event: "review posted", ...about, verdict: event, requests: claim.requests });
+      return Response.json({ event, url });
     }
     if (response.status !== 422) break;
   }
