@@ -27,7 +27,7 @@ jobs:
       matrix:
         case: [user, root, compose, docker, no-config, no-bash, flaky-setup, broken-setup, missing-mount, taken-folder, home-folder, claude-folder, odd-folder]
     env:
-      CLAUDE_CODE_VERSION: ""
+      CLAUDE_CODE_VERSION: latest
       DEVCONTAINER_CLI_VERSION: latest
     steps:
       - uses: actions/checkout@v7

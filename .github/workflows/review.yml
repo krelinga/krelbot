@@ -27,10 +27,10 @@ jobs:
     timeout-minutes: 75
     env:
       PROXY: https://krelbot-proxy.krelinga.workers.dev
-      # Both are the newest release by default. If a new one breaks reviews, set the last
-      # good version here (such as 2.1.358 or 0.93.0) and move the v1 tag to that commit.
+      # If a new release of either one breaks reviews, set the last good version here
+      # (such as 2.1.358 or 0.93.0) instead of latest, and move the v1 tag to that commit.
       # Then request krelbot again; the button to re-run a job would use the old workflow.
-      CLAUDE_CODE_VERSION: ""
+      CLAUDE_CODE_VERSION: latest
       DEVCONTAINER_CLI_VERSION: latest
     steps:
       # Everything that runs here comes from this workflow's own commit, never from the
