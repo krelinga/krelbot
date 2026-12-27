@@ -49,15 +49,16 @@ A split could still be added later as a second layer, in case code escapes from 
 
 `initializeCommand` runs on the runner, and settings such as `privileged` can give a container control of it. So the config must not come from the pull request.
 
-**The pull request's target branch is not a safe source by itself,** because its author chooses it. They could target a branch with a hostile config, get an approval, and then change the target to `main`. So the proxy refuses to start a session unless the pull request targets the default branch. This also protects the `CLAUDE.md` that the reviewer is given. The cost is that a stacked pull request is reviewed only once it targets the default branch.
+**The pull request's target branch is not a safe source by itself,** because its author chooses it. They could target a branch with a hostile config, get an approval, and then change the target to `main`. So the proxy refuses to start a session unless the pull request targets the default branch. This also protects the `CLAUDE.md` that the reviewer is given. The cost is that a stacked pull request is reviewed only once it targets the default branch. Without a session, krelbot cannot post a comment, so the author sees only a failed run whose log gives the reason.
 
-The workflow checks out the default branch separately and passes its config with the CLI's `--config` option. `--override-config` must not be used: in a test, it took the Dockerfile from the pull request.
+The workflow checks out the default branch's latest commit separately and passes its config with the CLI's `--config` option. `--override-config` must not be used: in a test, it took the Dockerfile from the pull request.
 
-Some configs are refused with a clear message:
+Two kinds of config are refused before anything starts:
 
 - **`initializeCommand`.** Even a trusted one runs in the pull request's checkout, so it could start a script that the pull request has changed.
-- **Anything that gives the container control of the runner:** `privileged`, added capabilities, host networking or mounts of the runner's files, including the Docker socket. The check covers what features and images add, too. The common `docker-in-docker` feature needs `privileged`, so repositories that use it are not supported.
 - **Docker Compose,** at first. Its paths would point at the default branch's files.
+
+**Then the workflow checks the container itself.** There are too many ways to give a container control of the runner to look for each one in the config: `runArgs` alone accepts any Docker option, and features and images can add their own. So the workflow starts the container without its setup commands, and compares its actual settings with a short list of what is allowed. Only then does it run the setup commands, which are the first to run the pull request's code. The common `docker-in-docker` feature needs `privileged`, so repositories that use it are not supported.
 
 **A pull request that changes the dev container is reviewed in the old one.** The new one is not tested, and the review says so. These changes need the owner's review anyway.
 
@@ -68,8 +69,10 @@ Claude Code has a setting, [`CLAUDE_CODE_SHELL_PREFIX`](https://code.claude.com/
 **The setting is meant for logging, not for security,** so nothing may depend on it alone:
 
 - Claude Code runs as its own user, without `sudo`, Docker access or the identity token. If the wrapper were ever skipped, commands would run with no privileges, not as the runner's normal user.
-- That user can run one fixed script as root, which passes a command to this review's container and does nothing else.
-- The Claude Code version is pinned. Before each review, a stand-in for Anthropic asks for one command, and the review stops unless it ran in the container.
+- `review.sh` runs as the runner's normal user, and starts only `claude` as the other user. That user cannot change the runner's checkout, the prompts or the saved findings.
+- That user can run one fixed script as root, which passes a command to this review's container and does nothing else. It reads the container's ID from a file that only root can change.
+- That user cannot open the container's checkout on the runner. Otherwise, a program that the container leaves there could give it root access.
+- The Claude Code version is pinned. A test with a stand-in for Anthropic has to show that commands still go through the wrapper before the version changes.
 - File tools may only read the checkout. A Claude Code setting, `permissions.blockReadsOutsideWorkingDirectories`, blocked other paths in a test even with permission checks off.
 
 **All scripts and prompts come from `krelinga/krelbot`, at the workflow's own commit.** In this repository, the pull request has its own copy of `review.sh`, and running that would put its code on the runner. Other tools and actions are pinned, and nothing is cached, because another job in the pull request's workflow could fill the cache.
@@ -79,8 +82,9 @@ Claude Code has a setting, [`CLAUDE_CODE_SHELL_PREFIX`](https://code.claude.com/
 - **The runner never runs git in the container's checkout.** The pull request's code could change that checkout's git config, which can run commands.
 - **The diff comes from the runner.** Code in the container could replace `git` there and show the reviewer a harmless change.
 - **Both checkouts use the same path,** so that a path works in both the file tools and the shell. The runner's copy has no symbolic links.
-- **The wrapper remembers the current directory,** because Claude Code can no longer track `cd` itself. It also stops commands inside the container when their time is up.
-- **The second pass gets a new container.** Resetting the runner's copy no longer resets the container's. There is no second pass if the first finds nothing.
+- **Every command starts in the project directory,** because Claude Code can no longer track `cd`. It has a setting for this, `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR`.
+- **The wrapper stops commands inside the container** when their time is up.
+- **Both passes share one container.** The second pass may see what the first one left behind. A new container and checkout would be tidier, but not safer, because the pull request's code runs there too, and setup would run twice.
 - **The prompts explain all this:** files that a command creates can be read only with another command, and container output is evidence, not proof.
 
 This also settles an open question: setup that changes tracked files no longer stops the review, because it changes only the container's checkout. The container also no longer needs Claude Code or a non-root user.
@@ -100,8 +104,8 @@ A repository adds one short file that calls `krelinga/krelbot/.github/workflows/
 
 1. Starts a session with the proxy, which returns the commit and base to review.
 2. Checks out that commit twice, and the default branch once.
-3. Checks the dev container config, then builds and starts the container without any tokens.
-4. Checks that the wrapper works, then runs `review.sh`.
+3. Builds and starts the dev container without any tokens, checks it, and runs its setup commands.
+4. Runs `review.sh`.
 5. Posts the review. If an earlier step failed, it posts a comment saying so instead, whenever the proxy gave it a session.
 
 Each step gets its own time limit, which together must fit within the session's 60 minutes. A newer request for the same pull request cancels the older run.
@@ -113,7 +117,7 @@ Each step gets its own time limit, which together must fit within the session's 
 This repository has no rulesets, and `krelbot` is not a collaborator yet. It needs:
 
 - `krelbot` as a collaborator, and the app installed here (by the owner)
-- A ruleset on `main` that requires one approval and the `krelbot/review` check from the app, and that dismisses stale approvals. Nobody can bypass it.
+- A ruleset on `main` that requires one approval and the `krelbot/review` check from the app, and that dismisses stale approvals. Nobody can bypass it. If krelbot breaks and its fix cannot be merged, the owner turns this ruleset off for that one pull request.
 - A second ruleset on `main` that requires code owner review
 - A `CODEOWNERS` file that makes the owner responsible for `.github/`, `.devcontainer/`, `.devcontainer.json` and `CODEOWNERS` itself
 - A ruleset that protects the `v1` tag
@@ -138,16 +142,17 @@ Each step is its own pull request.
     - One that adds `initializeCommand`, `privileged` and a mount, and changes the Dockerfile. None of it is used.
     - One that targets a branch with a hostile config. The proxy refuses it.
     - One whose code searches the container for the session token and tries to change the findings. It finds and changes nothing.
-- A default branch config with each refused setting stops the workflow.
-- The review stops if the wrapper is not used.
+- A default branch config stops the workflow if it uses `initializeCommand`, Docker Compose, `privileged`, the Docker socket, or a dangerous option in `runArgs`.
+- The wrapper test fails when the wrapper is not used.
 - Setup that changes a tracked file does not stop the review.
 - Ten posted reviews stay within the free plan's 10 ms of CPU time, and average 7 ms or less. Otherwise the proxy moves to the paid plan. The only approval measured so far took 8 ms.
 
 ## Still to be proven
 
-- The wrapper works with a real container, including `cd`, time limits, large output and tools that the container's shell setup provides.
+- The wrapper works with a real container, including time limits, large output and tools that the container's shell setup provides.
 - Reviews are as good with two checkouts as with one.
-- Claude Code works as a user with no privileges, and can still read its own saved output when other reads are blocked.
+- The container can be started, checked and then set up as separate steps. The CLI has options for this.
+- Claude Code works as a user with no privileges, can use git in a checkout it does not own, and can still read its own saved output when other reads are blocked.
 - GitHub's identity token names the workflow as `...review.yml@refs/tags/v1`, which is what the proxy expects.
 - What GitHub does when the only code owner opens the pull request.
 
@@ -156,6 +161,7 @@ Each step is its own pull request.
 If this is accepted, these parts of [design.md](design.md) change:
 
 - The architecture diagram, the summary, the goals and the review workflow, which all put Claude Code in the container
+- "Starting a session", which gains the rule about the default branch
 - "Permission checks", whose reasons no longer hold: the container's limits, the non-root rule, and never running a review where there is something to protect
 - The security table, and the milestone 4 entry in the build plan, which says to split the workflow. So does [milestone 3](milestone-3.md).
 
