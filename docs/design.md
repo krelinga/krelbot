@@ -241,7 +241,7 @@ The proxy is a TypeScript Cloudflare Worker with SQLite-backed Durable Objects, 
 - **Sessions are isolated.** Each run gets its own Durable Object, holding its PR, commit, expiry and request count.
 - **Secrets are few.** The Claude token is stored as a Worker secret, and so is the GitHub refresh token that starts `krelbot`’s login. GitHub accepts that one once; the Durable Object holds the tokens that follow. Setting a new one logs `krelbot` in again. The app’s client secret is not needed, because `krelbot` authorizes the app through device flow, and [those tokens refresh without it](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens).
 
-The [free plan includes these Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) but allows only 10 ms of CPU time per request. The proxy therefore passes response streams through without parsing them. In [milestone 3](milestone-3.md), model calls took 1–2 ms, but posting an approval took 8 ms. If that is still too tight, the paid plan starts at $5 a month.
+The [free plan includes these Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) but allows only 10 ms of CPU time per request. The proxy therefore passes response streams through without parsing them. In [milestone 4](milestone-4.md#what-the-tests-showed), model calls took 1–4 ms, but approvals took 6–11 ms. Cloudflare did not stop any, but that is over the limit, so the proxy should move to the paid plan, which starts at $5 a month.
 
 Logs record the repository, PR, run and request count, but not prompts or code.
 
@@ -283,7 +283,7 @@ The riskiest assumptions come first, and each milestone ends with something that
 1. **Prove the GitHub identity (done).** Create the app, authorize it as `krelbot`, and post both verdicts by script. Done when a request for changes blocks a test PR, and a later approval unblocks it and satisfies a branch rule requiring one approval.
 2. **Prove the review locally (done, [with limits](milestone-2.md)).** Run Claude Code in a dev container against saved PRs, some with known bugs, through a minimal Worker that swaps the token. Done when a full review streams through the Worker, the output is valid JSON, and the known bugs are found without excessive false alarms.
 3. **Build the proxy ([done](milestone-3.md)).** Extend the Worker with sessions, identity checks, review posting and [a check](#tying-an-approval-to-a-commit), and deploy it to Cloudflare. Done when a full review through the deployed Worker stays within the plan’s CPU limit, and requests with a wrong workflow, owner, PR or expired token are all refused in tests.
-4. **Connect the workflow ([plan](milestone-4.md)).** Use this repository as the first one reviewed. Done when requesting `krelbot` here produces a real review, with builds and tests run in the dev container. Keep measuring the proxy’s CPU time.
+4. **Connect the workflow ([in progress](milestone-4.md)).** Use this repository as the first one reviewed. Done when requesting `krelbot` here produces a real review, with builds and tests run in the dev container. Keep measuring the proxy’s CPU time.
 5. **Add a second repository** and write the setup guide. Done when setup needs only the three documented steps.
 
 ## Follow-ups

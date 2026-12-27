@@ -155,7 +155,7 @@ A repository adds one short file that calls `krelinga/krelbot/.github/workflows/
 1. Starts a session with the proxy, which returns the commit and base to review.
 2. Checks out that commit twice, without leaving the `GITHUB_TOKEN` in the git config.
 3. Installs Claude Code.
-4. Builds and starts the dev container, and runs its setup commands. The `devcontainer` CLI gets a clean environment, because a config can copy the runner's variables into the container, including those for requesting identity tokens.
+4. Builds and starts the dev container, and runs its setup commands. If that fails, it tries once more with a new container, because setup downloads a lot. One of the test reviews failed because of a download. The `devcontainer` CLI gets a clean environment, because a config can copy the runner's variables into the container, including those for requesting identity tokens.
 5. Checks how Claude Code behaves, and runs `review.sh`.
 6. Posts the review. If an earlier step failed, it posts a comment saying so instead, whenever the proxy gave it a session.
 
@@ -199,13 +199,17 @@ Two sets of tests ran on December 27, 2026, with Claude Code 2.1.358. `workflow/
 | A pull request that changes the dev container is reviewed in the new one | [Yes](https://github.com/krelinga/krelbot-sandbox/pull/10): it added Python, and krelbot ran the new Python script |
 | With `docker-in-docker`, `krelbot` builds and runs a container | [Yes](https://github.com/krelinga/krelbot-sandbox/pull/6) |
 | The check before each review stops it, with a comment, when something is broken on purpose | `test.sh` breaks eight things, one at a time, and the check names each one. [The comment](https://github.com/krelinga/krelbot-sandbox/pull/7) was tested with one of them |
-| Setting an older version and moving the tag brings reviews back | ROLLBACK |
+| Setting an older version and moving the tag brings reviews back | [Yes](https://github.com/krelinga/krelbot-sandbox/pull/7): with a release that was made to look broken, 2.1.357 reviewed and approved |
 | Setup that changes a tracked file does not stop the review | [Yes](https://github.com/krelinga/krelbot-sandbox/pull/9) |
-| Ten posted reviews stay within 10 ms of CPU time, and average 7 ms or less | CPU |
+| Ten posted reviews stay within 10 ms of CPU time, and average 7 ms or less | **No.** They averaged 7.4 ms, and took up to 11. See below |
+
+**CPU time.** Approvals make the most calls to GitHub, and the eight measured took 6 to 11 ms, 8.3 on average. The two comments took 4 ms, and starting a session 2 to 9. Cloudflare let all of them finish, but the free plan promises only 10 ms. If it stops an approval halfway, the check is left in progress, so nothing merges, and `krelbot` has to be requested again. By this plan's own test, the proxy should move to the paid plan, which costs $5 a month.
+
+**Verdicts can differ.** krelbot reviewed the pull request that copies the identity token variables twice, on the same commit. Both reviews reported it, but one called it blocking and the other minor, because the container had got only empty values.
 
 Also settled:
 
-- **Time.** Most reviews took between TIMES. Passing a command to the container takes about 60 ms, and the check before the review about a second.
+- **Time.** Reviews of these small pull requests took about 1.5 to 3.5 minutes in all: 1 to 2.5 to start the container, about 20 seconds to install Claude Code, and 6 to 36 for the review itself. Passing a command to the container takes about 60 ms, and the check before the review about a second.
 - **The wrapper works** with single containers and Docker Compose, including time limits, large output, and tools that only the shell's profile provides.
 - **The user with no privileges** can run Claude Code and read the checkout, and cannot use `sudo`, Docker, or the container's checkout.
 - **GitHub names the workflow** `...review.yml@refs/tags/NAME` in its identity token, as the proxy expects.
