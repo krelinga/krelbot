@@ -20,9 +20,9 @@ die() { because "$1"; printf '::error::%s\n' "$1"; exit 1; }
 # with a new identity token from GitHub.
 call_proxy() {
   local identity
-  identity=$(curl -sSf --retry 3 -H @<(printf 'Authorization: Bearer %s' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN") \
+  identity=$(curl -sSf --retry 3 --max-time 20 -H @<(printf 'Authorization: Bearer %s' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN") \
     "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=krelbot-proxy" | jq -er .value) || return
-  curl -sS -o "$3" -w '%{http_code}' -X POST "$PROXY$1" \
+  curl -sS --max-time 40 -o "$3" -w '%{http_code}' -X POST "$PROXY$1" \
     -H @<(printf 'Authorization: Bearer %s' "$identity") -H 'Content-Type: application/json' --data-binary @"$2"
 }
 

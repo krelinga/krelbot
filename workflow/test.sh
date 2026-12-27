@@ -65,6 +65,8 @@ ATTACK
     wanted='*puts the repository in /opt. Krelbot needs that path on the runner too, where /opt already exists.' ;;
   home-folder) echo "{ $image, \"workspaceMount\": \"source=\${localWorkspaceFolder},target=/home/runner/settings,type=bind\", \"workspaceFolder\": \"/home/runner/settings\" }" >"$config"
     wanted='*where /home/runner already exists.' ;;
+  claude-folder) echo "{ $image, \"workspaceMount\": \"source=\${localWorkspaceFolder},target=/home/claude,type=bind\", \"workspaceFolder\": \"/home/claude\" }" >"$config"
+    wanted='*because Claude Code looks for its own files there.' ;;
   odd-folder) echo "{ $image, \"workspaceMount\": \"source=\${localWorkspaceFolder},target=/a b,type=bind\", \"workspaceFolder\": \"/a b\" }" >"$config"
     wanted='*in a directory that krelbot cannot use*' ;;
   *) die "unknown case: $name" ;;

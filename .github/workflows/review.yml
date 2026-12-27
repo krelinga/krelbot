@@ -73,5 +73,5 @@ jobs:
         run: krelbot/workflow/review.sh
       - name: Post the review, or say why there is none
         if: ${{ !cancelled() && steps.session.outcome == 'success' }}
-        timeout-minutes: 3
+        timeout-minutes: 5
         run: krelbot/workflow/post-review.sh

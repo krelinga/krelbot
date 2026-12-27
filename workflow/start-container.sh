@@ -84,6 +84,8 @@ echo "$CLAUDE_USER ALL=(root) NOPASSWD: $ROOT_FILES/run-in-container" |
 # The pull request's files must not end up where a program on the runner looks for its
 # settings. So the path has to be in a directory that the runner does not have.
 case $folder in
+  # Claude Code looks for files here, whatever its user's home directory is.
+  /home/claude | /home/claude/*) die "The dev container puts the repository in $folder. Krelbot cannot use that path, because Claude Code looks for its own files there." ;;
   /usr/src/*) new=$folder ;;
   /home/*) new=$(cut -d/ -f1-3 <<<"$folder") ;;
   *) new=$(cut -d/ -f1-2 <<<"$folder") ;;
