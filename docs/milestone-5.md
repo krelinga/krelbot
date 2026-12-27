@@ -91,7 +91,7 @@ The two fit together: **krelbot reviews first, then the owner.** The owner then 
 2. Fixes what krelbot finds, and requests it again until it approves.
 3. Marks the pull request as ready, which makes GitHub ask the owner.
 
-After a later push, both have to approve again, krelbot first. The instructions that the script adds describe this for repositories where the owner owns every file.
+After a later push, both have to approve again: the agent requests krelbot, and once it approves, requests the owner again. The instructions that the script adds describe this for repositories where the owner owns every file.
 
 This also covers a weakness. `3d` gives its container full control of the runner, through Docker-in-Docker, so a pull request could [fake krelbot's approval](milestone-4.md#the-accepted-risk) without changing a protected file. It cannot fake the owner's.
 
