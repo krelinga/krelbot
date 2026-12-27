@@ -159,6 +159,16 @@ for file in a b c; do
 done
 [[ $(grep -c '^     3 +file' "$FAKE/diff1") == 1 ]] || fail 'the numbers of a new file are wrong'
 
+name='a finding on a line that the diff does not show goes in the summary'
+printf 'name with space\n' >"$work/repo/a é b"
+save space
+change_base=$base base=$before
+at() { finding true | jq --arg path "$1" --argjson line "$2" '.path = $path | .line = $line'; }
+found "$(at c 3)" "$(at c 4)" "$(at a 15)" "$(at a 1)" "$(at 'a é b' 1)" "$(at missing 1)" "$(at c null)" >"$FAKE/reply1"
+judged "$holds" "$holds" "$holds" "$holds" "$holds" "$holds" "$holds" >"$FAKE/reply2"
+expect '[.findings[].line] == [3, null, null, 1, 1, null, null] and .findings[1].scenario == "Line 4: s" and .findings[6].scenario == "s"'
+base=$change_base
+
 name='symbolic links are an error, because they could lead out of the checkout'
 ln -s /etc/passwd "$work/repo/link"
 save link
