@@ -12,8 +12,7 @@ The proposal is to **keep the workflow as one job, and to move Claude Code out o
 
 1. **Run Claude Code on the runner, as a user with no privileges, and only its shell commands in the dev container.** As long as the pull request's config leaves the container ordinary, code in it cannot reach the reviewer, its session token or its findings.
 2. **Use the pull request's own dev container config, whatever it asks for,** including Docker-in-Docker. Such a config can take over the runner and fake its own review, and that risk is accepted.
-3. **Review only pull requests that target the default branch.**
-4. **Do not split the workflow into jobs.** That would not stop a faked review.
+3. **Do not split the workflow into jobs.** That would not stop a faked review.
 
 The last point goes against [issue #9](https://github.com/krelinga/krelbot/issues/9), so the reasons come first.
 
@@ -73,12 +72,9 @@ The workflow uses the config in the pull request, as any developer who checks it
 
 ### The target branch
 
-The proxy refuses to start a session unless the pull request targets the default branch. Two things depend on the target, and its author chooses it:
+krelbot reviews a pull request whatever branch it targets, so stacked pull requests work. The target can change after an approval, and the `krelbot/review` check stays, because it belongs to a commit. The approval does not: with dismissal of stale approvals turned on, [GitHub dismisses it when the pull request's diff changes](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets). So that setting is required, not optional.
 
-- **The base branch's `CLAUDE.md`,** which guides the reviewer. `review.sh` reads it from the base commit that the proxy returns. An author could target a branch with misleading guidance, get an approval, and then change the target to `main`.
-- **What was reviewed.** The `krelbot/review` check belongs to a commit, and does not change when the target does.
-
-The cost is that a stacked pull request is reviewed only once it targets the default branch. Without a session, krelbot cannot post a comment, so the author sees only a failed run whose log gives the reason.
+The base branch's `CLAUDE.md` guides the reviewer, and an author could target a branch with misleading guidance. That is part of the accepted risk.
 
 ### Claude Code on the runner
 
@@ -148,16 +144,15 @@ This repository has no rulesets, and `krelbot` is not a collaborator yet. It nee
 
 Each step is its own pull request.
 
-1. **Change the proxy** to refuse pull requests that do not target the default branch.
-2. **Change `review.sh` and the prompts** to use the wrapper, the diff from the runner and two checkouts. Then run the evaluation again, more than once. The realistic case was already missed in two of four runs, so this checks that it does not get worse.
-3. **Build the workflow** and test it on the sandbox, with a dev container.
-4. **Connect this repository,** and request `krelbot` on a real pull request.
+1. **Change `review.sh` and the prompts** to use the wrapper, the diff from the runner and two checkouts. Then run the evaluation again, more than once. The realistic case was already missed in two of four runs, so this checks that it does not get worse.
+2. **Build the workflow** and test it on the sandbox, with a dev container.
+3. **Connect this repository,** and request `krelbot` on a real pull request.
 
 **Done when**, in addition to the goal above:
 
 - `krelbot` finds a planted bug that shows up only by running code in the container.
 - A pull request in an ordinary container, whose code searches it for the session token and tries to change the findings, finds and changes nothing. Neither does one whose config tries to copy the identity token variables into the container.
-- The proxy refuses a pull request that targets another branch.
+- A stacked pull request that is approved and then moved to `main`, with changes that krelbot has not reviewed, cannot merge until krelbot approves it again.
 - A pull request that changes the dev container is reviewed in the new one.
 - A repository that uses the `docker-in-docker` feature gets a normal review, in which `krelbot` builds and runs a container.
 - The wrapper test fails when the wrapper is not used.
@@ -178,13 +173,12 @@ Each step is its own pull request.
 If this is accepted, these parts of [design.md](design.md) change:
 
 - The architecture diagram, the summary, the goals and the review workflow, which all put Claude Code in the container
-- "Starting a session", which gains the rule about the default branch
 - "Permission checks", whose reasons no longer hold: the container's limits, the non-root rule, and never running a review where there is something to protect
 - The security table, the advice to require a human approval, and the milestone 4 entry in the build plan, which says to split the workflow. So does [milestone 3](milestone-3.md).
 
 ## Decisions
 
-1. **One job, or split anyway?** Decided: one job. Issue #9 can be closed as not planned, because the risk it describes is accepted.
-2. **Is it acceptable that krelbot reviews only pull requests that target the default branch?** Decided: yes.
+1. **One job, or split anyway?** Decided: one job. Issue #9 is closed, because the risk it describes is accepted.
+2. **Which target branches are reviewed?** Decided: any.
 3. **Whose dev container config is used?** Decided: the pull request's own.
-4. **May the owner bypass code owner review on pull requests here?** Decided: yes, until author agents have their own account.
+4. **May the owner bypass code owner review on pull requests here?** Decided: yes, until author agents have [their own account](https://github.com/krelinga/krelbot/issues/12).
