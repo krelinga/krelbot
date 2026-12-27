@@ -102,10 +102,14 @@ async function postReview(request: Request, env: Env): Promise<Response> {
 
   const reviews = writeReview(submission, claim.commit, isOutdated(pull));
   let { event } = reviews[0];
+  let cleared = true;
   if (event !== "COMMENT") {
     // The commit may have passed an earlier review. That must not outlast this one, so
     // it goes first, and a pass is set last. Whatever fails in between, none is left.
     await setStatus("clear the commit status", event === "APPROVE" ? "pending" : "failure").catch(async (error) => {
+      cleared = false;
+      // A request for changes blocks merging by itself, so it is still worth posting.
+      if (event === "REQUEST_CHANGES") return;
       await session.releaseReview();
       throw error;
     });
@@ -123,6 +127,7 @@ async function postReview(request: Request, env: Env): Promise<Response> {
     throw new HttpError(502, "api_error", `GitHub did not accept the review: HTTP ${response?.status}`);
   }
 
+  if (!cleared) await setStatus("mark the commit as not approved", "failure");
   if (event === "APPROVE") {
     // Repositories dismiss an approval when a push follows it. A push just before it,
     // after we last looked, would leave it standing.

@@ -101,7 +101,7 @@ export const withdrawal = (commit: string): Review => ({
 export const writeStatus = (state: "pending" | "success" | "failure", url: string) => ({
   context: "krelbot/review",
   state,
-  description: { pending: "Posting the review", success: "Found no blocking problems", failure: "Not approved; see the review" }[state],
+  description: { pending: "Posting the review. If this stays, request krelbot again", success: "Found no blocking problems", failure: "Not approved; see the review" }[state],
   target_url: url,
 });
 

@@ -196,7 +196,7 @@ test("approves when nothing blocks, and requests changes when something does", a
   }
 });
 
-test("posts nothing if an old commit status cannot be cleared", async (t) => {
+test("posts no approval if an old commit status cannot be cleared", async (t) => {
   const world = await createWorld(t);
   await world.start();
   for (const code of [403, 0]) {
@@ -207,6 +207,22 @@ test("posts nothing if an old commit status cannot be cleared", async (t) => {
   }
   assert.equal(world.reviews().length, 0);
   assert.equal((await world.post("/v1/gh/reviews", identity(), clean)).status, 200, "could not try again");
+});
+
+test("still requests changes if the commit status cannot be set", async (t) => {
+  const world = await createWorld(t);
+  const blocking = { ...clean, findings: [finding()] };
+  // The status is tried again once the review is posted.
+  for (const [run_id, codes, expected] of [["1", [500], 200], ["2", [403, 403], 502], ["3", [0, 0], 502]] as const) {
+    await world.start({ run_id });
+    world.statusCodes = [...codes];
+    const response = await world.post("/v1/gh/reviews", identity({ run_id }), blocking);
+    assert.equal(response.status, expected);
+    if (expected === 502) assert.match(await message(response), /could not mark the commit as not approved/);
+    assert.equal(world.reviews().length, Number(run_id));
+    assert.equal(world.reviews().at(-1).event, "REQUEST_CHANGES");
+    assert.equal((await world.post("/v1/gh/reviews", identity({ run_id }), blocking)).status, 409);
+  }
 });
 
 test("says so if an approved commit cannot be marked", async (t) => {
