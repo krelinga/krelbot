@@ -103,16 +103,25 @@ Claude Code has a setting, [`CLAUDE_CODE_SHELL_PREFIX`](https://code.claude.com/
 - That user cannot open the container's checkout on the runner. Otherwise, a program that the container leaves there could give it root access.
 - File tools may only read the checkout. A Claude Code setting, `permissions.blockReadsOutsideWorkingDirectories`, blocked other paths in a test even with permission checks off.
 
-**Claude Code's version is not pinned, but its behavior is checked before every review.** It changes too often for a pinned version to stay current. Each run installs the `latest` release, then runs it once with the real options, user and container, and a local stand-in for Anthropic that asks for a few fixed steps. The review goes ahead only if:
+**Claude Code's version is not pinned, but its behavior is checked before every review.** It changes too often for a pinned version to stay current. Each run downloads the `latest` release and runs it once with the real options, user and container, in a small test checkout. A local stand-in for Anthropic asks for a few fixed steps. The review goes ahead only if:
 
 - A command runs in the container, not on the runner
-- Reading a file in the checkout works, and reading one outside it is refused
-- A hook in the checkout's settings does not run
+- Reading a file in the checkout works, and nothing outside it can be read or searched
+- The checkout's `CLAUDE.md` does not appear in any request, and a hook in its settings does not run, on the runner or in the container
+- Claude Code offers no tools for editing files, fetching web pages or starting other agents, and none from MCP servers
 - The answer comes back in the expected format
 
-Otherwise there is no review, and krelbot posts a comment that names the version and the failed check. In a trial without a container, this took less than a second, used no model calls, and noticed when the wrapper, the read limit and the hook protection were turned off.
+Otherwise there is no review, and krelbot posts a comment that names the version and the failed check. The container is tested first, without Claude Code, so that a broken container is not reported as a problem with the release. The check and `review.sh` start Claude Code through the same function, so that they cannot drift apart.
 
-The check covers safety and basic function, not how good the reviews are. Each review therefore names the Claude Code version it used, so that a drop in quality can be traced. It also cannot recognize a malicious release, and with `latest` there is little time for others to notice one first.
+In a trial without a container, a simpler version of this took less than a second, used no model calls, and noticed when the wrapper, the read limit and the hook protection were turned off.
+
+**The runner's normal user never runs the release.** It only downloads it and verifies its checksum. The program belongs to root, so that Claude's user cannot change it between the check and the review. The official install script is not used, because it runs the program as whoever installs it.
+
+**The check cannot recognize a malicious release,** and with `latest` there is little time for others to notice one first. Such a release would hold the session token and write the findings. It could fake the review of every pull request that krelbot handles, and send private code elsewhere. This is accepted too.
+
+The check also says nothing about how good the reviews are. Each review names the Claude Code version it used, so that a drop in quality can be traced.
+
+**If a release fails the check, reviews stop in every repository.** The way out is in one place: the owner sets an older version in krelbot's workflow and moves the `v1` tag to that commit. This works even while krelbot cannot approve the change, because the tag does not have to point to `main`. Once a newer release passes, the owner moves the tag back.
 
 **All scripts and prompts come from `krelinga/krelbot`, at the workflow's own commit.** In this repository, the pull request has its own copy of `review.sh`, and running that would put its code on the runner. All other tools and actions are pinned, and nothing is cached, because another job in the pull request's workflow could fill the cache.
 
@@ -122,7 +131,7 @@ The check covers safety and basic function, not how good the reviews are. Each r
 - **The diff comes from the runner.** Code in the container could replace `git` there and show the reviewer a harmless change.
 - **Both checkouts use the same path,** so that a path works in both the file tools and the shell. The runner's copy has no symbolic links.
 - **Every command starts in the project directory,** because Claude Code can no longer track `cd`. It has a setting for this, `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR`.
-- **The wrapper stops commands inside the container** when their time is up.
+- **The wrapper stops commands inside the container** when their time is up, and Claude Code's background commands are turned off.
 - **Both passes share one container.** The second pass may see what the first one left behind. A new container and checkout would be tidier, but not safer, because the pull request's code runs there too, and setup would run twice.
 - **The prompts explain all this:** files that a command creates can be read only with another command, and container output is evidence, not proof.
 
@@ -144,7 +153,7 @@ A repository adds one short file that calls `krelinga/krelbot/.github/workflows/
 1. Starts a session with the proxy, which returns the commit and base to review.
 2. Checks out that commit twice, without leaving the `GITHUB_TOKEN` in the git config.
 3. Builds and starts the dev container, and runs its setup commands. The `devcontainer` CLI gets a clean environment, because a config can copy the runner's variables into the container, including those for requesting identity tokens.
-4. Installs Claude Code, checks how it behaves, and runs `review.sh`.
+4. Downloads Claude Code, checks how it behaves, and runs `review.sh`.
 5. Posts the review. If an earlier step failed, it posts a comment saying so instead, whenever the proxy gave it a session.
 
 Each step gets its own time limit, which together must fit within the session's 60 minutes. A newer request for the same pull request cancels the older run.
@@ -181,7 +190,8 @@ Each step is its own pull request.
 - A stacked pull request without problems gets a comment, not an approval or a passing check. After it is moved to `main`, it cannot merge until krelbot approves it there. This is tested with its lower branch rewritten during the review, and again after it.
 - A pull request that changes the dev container is reviewed in the new one.
 - A repository that uses the `docker-in-docker` feature gets a normal review, in which `krelbot` builds and runs a container.
-- The check before each review stops it, with a comment, when any one of the things it looks for is broken on purpose.
+- The check before each review stops it, with a comment, when any one of the things it looks for is broken on purpose. That includes loading `CLAUDE.md`, which the trial could not show.
+- Setting an older version and moving `v1` brings reviews back.
 - Setup that changes a tracked file does not stop the review.
 - Ten posted reviews stay within the free plan's 10 ms of CPU time, and average 7 ms or less. Otherwise the proxy moves to the paid plan. The only approval measured so far took 8 ms.
 
@@ -190,7 +200,7 @@ Each step is its own pull request.
 - The wrapper works with a real container, including one started by Docker Compose, and including time limits, large output and tools that the container's shell setup provides.
 - The runner's checkout can use the container's path, which the pull request's config chooses. The workflow has to stop with a clear message if that path is unsafe or already exists on the runner.
 - Reviews are as good with two checkouts as with one. If they are not, the second checkout is the first thing to drop. The diff and `CLAUDE.md` would then be read before the container starts, and setup that changes tracked files would be a problem again.
-- Claude Code works as a user with no privileges, can use git in a checkout it does not own, and can still read its own saved output when other reads are blocked.
+- Claude Code works as a user with no privileges and can use git in a checkout it does not own.
 - GitHub's identity token names the workflow as `...review.yml@refs/tags/v1`, which is what the proxy expects.
 - What GitHub does when the only code owner opens the pull request.
 
