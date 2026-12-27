@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdicts"],
+  "properties": {
+    "verdicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "holds", "blocking", "reason"],
+        "properties": {
+          "id": { "type": "integer" },
+          "holds": { "type": "boolean", "description": "False if you disproved the finding or could not support it." },
+          "blocking": { "type": "boolean" },
+          "reason": { "type": "string", "description": "What you ran or read that settled it." }
+        }
+      }
+    }
+  }
+}

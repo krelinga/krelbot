@@ -1,0 +1,60 @@
+# Milestone 2: prove the review
+
+This milestone tests the assumptions about Claude that the [design](design.md) depends on:
+
+- Claude Code works on a subscription when a proxy swaps in the real token.
+- A full review streams through a Cloudflare Worker, within the free plan's limits.
+- The review finds known bugs, and approves changes that are fine.
+
+## What is here
+
+- `proxy/`: a minimal Worker. It accepts one fixed session token, replaces it with the Claude token and forwards the request to Anthropic. Milestone 3 adds real sessions.
+- `review/review.sh`: reviews one checkout. The first pass looks for problems, a second pass with fresh context tries to disprove them, and `decide.jq` turns what is left into a verdict. Any error means no verdict.
+- `review/evaluate.sh`: reviews every case in `review/cases/` and compares the results with what each case expects. To pass, a case with a bug must be rejected for that bug.
+
+The offline tests need no tokens: `review/test.sh`, and `npm test` in `proxy/`.
+
+## 1. Save a Claude token
+
+Do this in a terminal of your own, not through Claude Code, so that the token does not end up in a conversation.
+
+1. Run `claude setup-token` and approve it in the browser. The token lasts one year.
+2. In `proxy/`, run this and paste the token when it waits for input:
+
+    ```sh
+    (umask 077; read -rsp 'Claude token: ' t; printf 'SESSION_TOKEN=%s\nCLAUDE_OAUTH_TOKEN=%s\n' "$(openssl rand -hex 32)" "$t" >.dev.vars)
+    ```
+
+`.dev.vars` is ignored by git.
+
+## 2. Evaluate against a local Worker
+
+This runs the same Worker code on your machine. In `proxy/`, run `npm install` and `npm run dev`. Then, from the repository root:
+
+```sh
+export ANTHROPIC_BASE_URL=http://localhost:8787/anthropic
+export CLAUDE_CODE_OAUTH_TOKEN=$(sed -n 's/^SESSION_TOKEN=//p' proxy/.dev.vars)
+review/evaluate.sh clean-refactor   # one small case first
+review/evaluate.sh                  # then all of them
+```
+
+Reviews count against the subscription's usage limits. The cost column is Claude Code's estimate of API prices, useful for comparing cases; it is not billed.
+
+The reviewer runs the code it reviews, with your user's permissions. `evaluate.sh` gives it an empty home directory and none of your shell's credentials, but it is not a sandbox.
+
+## 3. Evaluate against Cloudflare
+
+Only a deployed Worker shows whether the free plan's 10 ms of CPU time is enough. In `proxy/`:
+
+```sh
+npx wrangler login
+npx wrangler deploy --secrets-file .dev.vars
+```
+
+Set `ANTHROPIC_BASE_URL` to the address it prints, followed by `/anthropic`, and run the evaluation again. Check the Worker's CPU time and errors in the Cloudflare dashboard.
+
+Anyone who has the session token can use the subscription through a deployed Worker. When you are done, run `npx wrangler delete`.
+
+## 4. Finish
+
+The milestone is done when every case gives the expected result through the deployed Worker. Record the usage per review in the design, to set the per-session request cap.

@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["checked", "findings"],
+  "properties": {
+    "checked": { "type": "string", "description": "One to three sentences: what you examined and what you ran." },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "path", "line", "blocking", "scenario", "evidence", "resolution"],
+        "properties": {
+          "title": { "type": "string", "description": "The defect in one short sentence." },
+          "path": { "type": "string", "description": "File path relative to the repository root." },
+          "line": { "type": ["integer", "null"], "description": "Line in the new version of the file, or null if the finding has no single line." },
+          "blocking": { "type": "boolean" },
+          "scenario": { "type": "string", "description": "Concrete input or state, and the wrong result it leads to." },
+          "evidence": { "type": "string", "description": "What you ran or read that shows it." },
+          "resolution": { "type": "string", "description": "What would resolve it." }
+        }
+      }
+    }
+  }
+}

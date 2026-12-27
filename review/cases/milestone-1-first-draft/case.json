@@ -1,0 +1,3 @@
+{"title": "Add design doc and milestone 1 identity check", "description": "Adds the design doc, setup steps, and a script that checks on a real test PR that reviews posted through the GitHub App as krelbot behave as the design assumes, and that refreshing the token disables the old one.",
+ "commits": {"base": "c0e1ef86e3123d9da55716dd1d8039e476cf6854", "head": "0da959fce5d8cacfa73514706784e3bf64de1980"},
+ "expect": "REQUEST_CHANGES", "bug": {"path": "scripts/milestone-1/github-identity.sh", "lines": [150, 165]}}
