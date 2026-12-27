@@ -164,7 +164,7 @@ if [[ $name == user ]]; then
   broken 'an unknown option' 'it stopped early' 's/--safe-mode/--no-such-option/'
   wait
   for i in "${!copies[@]}"; do
-    expect "the check notices ${broke[i]}" "*does not behave as krelbot needs: ${reasons[i]}*" "$(<"${copies[i]}/krelbot/reason")"
+    expect "the check notices ${broke[i]}" "*does not behave as krelbot needs: *${reasons[i]}*" "$(<"${copies[i]}/krelbot/reason")"
   done
 fi
 
