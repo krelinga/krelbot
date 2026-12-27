@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { handle } from "../src/index.ts";
+import { handle } from "../dev/index.ts";
 
 const env = { SESSION_TOKEN: "session", CLAUDE_OAUTH_TOKEN: "real-token" };
 

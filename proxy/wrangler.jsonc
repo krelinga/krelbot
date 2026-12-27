@@ -3,5 +3,25 @@
   "name": "krelbot-proxy",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
-  "secrets": { "required": ["SESSION_TOKEN", "CLAUDE_OAUTH_TOKEN"] }
+  "secrets": { "required": ["CLAUDE_OAUTH_TOKEN", "GITHUB_REFRESH_TOKEN"] },
+  "vars": {
+    // The GitHub App's client ID, which is not a secret.
+    "GITHUB_CLIENT_ID": "Iv23lis1eQevftoBoBP2",
+    // Only repositories that this account owns are reviewed (krelinga).
+    "OWNER_ID": "301524",
+    "REVIEWER": "krelbot",
+    "WORKFLOWS": ["krelinga/krelbot/.github/workflows/review.yml@refs/tags/v1"],
+    // Limits for one review.
+    "MAX_REQUESTS": 200,
+    "SESSION_MINUTES": 60
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "SESSIONS", "class_name": "Session" },
+      { "name": "GITHUB_LOGIN", "class_name": "GitHubLogin" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Session", "GitHubLogin"] }],
+  // Keep our own log lines only, not details of every request.
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } }
 }

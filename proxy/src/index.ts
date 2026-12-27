@@ -1,54 +1,116 @@
-// Milestone 2 proxy: lets a review call Claude without holding the real token.
-// One fixed session token stands in for the per-run sessions of milestone 3.
+// Krelbot's proxy: holds the Claude and GitHub credentials, so that review jobs
+// never have them. See "Auth proxy" in docs/design.md.
 
-export interface Env {
-  SESSION_TOKEN: string;
-  CLAUDE_OAUTH_TOKEN: string;
-}
+import { forward } from "./anthropic.ts";
+import type { Env } from "./env.ts";
+import { getPullRequest, github, logIn, type PullRequest } from "./github.ts";
+import { bearer, hex, HttpError, refuse, sha256 } from "./http.ts";
+import { parseSubmission, withdrawal, writeReview, type Review } from "./review.ts";
+import { identifyRun } from "./run.ts";
 
-const UPSTREAM = "https://api.anthropic.com";
+export { GitHubLogin } from "./github.ts";
+export { Session } from "./session.ts";
 
-// The caller's credentials, and headers that describe its connection to us.
-const DROPPED_HEADERS = /^(authorization|x-api-key|cookie|host|x-forwarded-.*|x-real-ip|cf-.*)$/;
-
-export async function handle(request: Request, env: Env, send: typeof fetch): Promise<Response> {
-  const url = new URL(request.url);
-  if (request.method !== "POST" || url.pathname !== "/anthropic/v1/messages") {
-    return error(404, "not_found_error", "krelbot proxy: no such endpoint");
-  }
-  const caller = request.headers.get("authorization") ?? "";
-  if (!env.SESSION_TOKEN || !(await sameSecret(caller, `Bearer ${env.SESSION_TOKEN}`))) {
-    return error(401, "authentication_error", "krelbot proxy: invalid session token");
-  }
-
-  const headers = new Headers();
-  for (const [name, value] of request.headers) {
-    if (!DROPPED_HEADERS.test(name)) headers.set(name, value);
-  }
-  headers.set("authorization", `Bearer ${env.CLAUDE_OAUTH_TOKEN}`);
-
-  // Both bodies are passed along as streams, never buffered or parsed.
-  const response = await send(`${UPSTREAM}/v1/messages${url.search}`, {
-    method: "POST",
-    headers,
-    body: request.body,
-    redirect: "manual",
-  });
-  return new Response(response.body, response);
-}
-
-// Compares digests, so that timing reveals nothing about the secret.
-async function sameSecret(a: string, b: string): Promise<boolean> {
-  const digest = async (s: string) =>
-    new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
-  const [x, y] = await Promise.all([digest(a), digest(b)]);
-  return x.every((byte, i) => byte === y[i]);
-}
-
-function error(status: number, type: string, message: string): Response {
-  return Response.json({ type: "error", error: { type, message } }, { status });
-}
+const ROUTES: Record<string, (request: Request, env: Env) => Promise<Response>> = {
+  "/v1/sessions": startSession,
+  "/anthropic/v1/messages": callClaude,
+  "/v1/gh/reviews": postReview,
+};
 
 export default {
-  fetch: (request, env) => handle(request, env, fetch),
+  async fetch(request, env) {
+    try {
+      const path = new URL(request.url).pathname;
+      if (request.method !== "POST" || !Object.hasOwn(ROUTES, path)) {
+        throw new HttpError(404, "not_found_error", "no such endpoint");
+      }
+      return await ROUTES[path](request, env);
+    } catch (error) {
+      if (error instanceof HttpError) return error.response();
+      console.error({ event: "unexpected error", reason: String(error) });
+      return new HttpError(500, "api_error", "unexpected error").response();
+    }
+  },
 } satisfies ExportedHandler<Env>;
+
+async function startSession(request: Request, env: Env): Promise<Response> {
+  const run = await identifyRun(request, env);
+  const pull = await getPullRequest(await logIn(env), run.repository, run.pull);
+  if (pull.state !== "open") throw refuse("the pull request is not open");
+  if (pull.base.repo.id !== run.repositoryId || pull.head.repo?.id !== run.repositoryId) {
+    throw refuse("pull requests from forks are not supported");
+  }
+  if (!pull.requested_reviewers.some(({ login }) => login === env.REVIEWER)) {
+    throw refuse(`${env.REVIEWER} is not a requested reviewer`);
+  }
+
+  const secret = hex(crypto.getRandomValues(new Uint8Array(32)));
+  const expiresAt = Date.now() + env.SESSION_MINUTES * 60_000;
+  const started = await env.SESSIONS.getByName(run.id).start({
+    token: await sha256(secret),
+    commit: pull.head.sha,
+    base: pull.base.ref,
+    expiresAt,
+  });
+  if (!started) throw new HttpError(409, "invalid_request_error", "this run already has a session");
+  console.log({ event: "session started", repository: run.repository, pull: run.pull, run: run.id });
+  return Response.json({
+    token: `${run.id}-${secret}`,
+    commit: pull.head.sha,
+    base: pull.base.sha,
+    expires_at: new Date(expiresAt).toISOString(),
+  });
+}
+
+async function callClaude(request: Request, env: Env): Promise<Response> {
+  const [, id, secret] = /^(\d+-\d+-\d+)-([0-9a-f]{64})$/.exec(bearer(request) ?? "") ?? [];
+  const result = id ? await env.SESSIONS.getByName(id).spend(await sha256(secret)) : "invalid";
+  if (result === "exhausted") throw refuse("this review has used all of its model calls");
+  if (result !== "ok") throw new HttpError(401, "authentication_error", `${result} session token`);
+  return forward(request, env.CLAUDE_OAUTH_TOKEN);
+}
+
+async function postReview(request: Request, env: Env): Promise<Response> {
+  const run = await identifyRun(request, env);
+  const submission = parseSubmission(await request.json().catch(() => undefined));
+  let token = await logIn(env);
+  const pull = await getPullRequest(token, run.repository, run.pull);
+  if (pull.state !== "open") throw refuse("the pull request is not open");
+
+  const session = env.SESSIONS.getByName(run.id);
+  const claim = await session.claimReview();
+  if (claim === "missing") throw refuse("this run has no session");
+  if (claim === "taken") throw new HttpError(409, "invalid_request_error", "this run's review was already sent to GitHub, but may not have been posted");
+
+  const isOutdated = (pull: PullRequest) => pull.head.sha !== claim.commit || pull.base.ref !== claim.base;
+  const post = (review: Review) => github(token, "POST", `/repos/${run.repository}/pulls/${run.pull}/reviews`, review);
+  let response: Response | undefined;
+  for (const review of writeReview(submission, claim.commit, isOutdated(pull))) {
+    response = await post(review);
+    if (response.ok) {
+      let event = review.event;
+      // Repositories dismiss an approval when a push follows it. A push just before it,
+      // after we last looked, would leave it standing.
+      if (event === "APPROVE") {
+        // Another run may have replaced the token since.
+        token = await logIn(env).catch(() => token);
+        const current = await getPullRequest(token, run.repository, run.pull).catch(() => undefined);
+        if (!current || isOutdated(current)) {
+          response = await post(withdrawal(claim.commit));
+          if (!response.ok) {
+            console.error({ event: "could not withdraw an approval", repository: run.repository, pull: run.pull, run: run.id, status: response.status });
+            throw new HttpError(502, "api_error", `could not withdraw an outdated approval: HTTP ${response.status}`);
+          }
+          event = "REQUEST_CHANGES";
+        }
+      }
+      console.log({ event: "review posted", repository: run.repository, pull: run.pull, run: run.id, verdict: event, requests: claim.requests });
+      return Response.json({ event, url: (await response.json<{ html_url: string }>()).html_url });
+    }
+    if (response.status !== 422) break;
+  }
+  // After a server error or no reply, the review may still have been posted, so the
+  // claim stays and nothing is posted twice.
+  if (response && response.status < 500) await session.releaseReview();
+  throw new HttpError(502, "api_error", `GitHub did not accept the review: HTTP ${response?.status}`);
+}
