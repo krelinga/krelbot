@@ -5,7 +5,7 @@ import { forward } from "./anthropic.ts";
 import type { Env } from "./env.ts";
 import { getPullRequest, github, logIn, type PullRequest } from "./github.ts";
 import { bearer, hex, HttpError, refuse, sha256 } from "./http.ts";
-import { parseSubmission, withdrawal, writeReview, writeStatus } from "./review.ts";
+import { parseSubmission, withdrawal, writeCheck, writeReview } from "./review.ts";
 import { identifyRun } from "./run.ts";
 
 export { GitHubLogin } from "./github.ts";
@@ -97,8 +97,8 @@ async function postReview(request: Request, env: Env): Promise<Response> {
     console.error({ event: `could not ${what}`, ...about, reason });
     throw new HttpError(502, "api_error", `could not ${what}: ${reason}`);
   };
-  const setStatus = (what: string, state: "pending" | "success" | "failure") =>
-    mustPost(what, `statuses/${claim.commit}`, writeStatus(state, `https://github.com/${run.repository}/pull/${run.pull}`));
+  const setCheck = (what: string, state: "pending" | "success" | "failure") =>
+    mustPost(what, "check-runs", writeCheck(state, claim.commit, `https://github.com/${run.repository}/pull/${run.pull}`));
 
   const reviews = writeReview(submission, claim.commit, isOutdated(pull));
   let { event } = reviews[0];
@@ -106,7 +106,7 @@ async function postReview(request: Request, env: Env): Promise<Response> {
   if (event !== "COMMENT") {
     // The commit may have passed an earlier review. That must not outlast this one, so
     // it goes first, and a pass is set last. Whatever fails in between, none is left.
-    await setStatus("clear the commit status", event === "APPROVE" ? "pending" : "failure").catch(async (error) => {
+    await setCheck("clear the check", event === "APPROVE" ? "pending" : "failure").catch(async (error) => {
       cleared = false;
       // A request for changes blocks merging by itself, so it is still worth posting.
       if (event === "REQUEST_CHANGES") return;
@@ -127,17 +127,17 @@ async function postReview(request: Request, env: Env): Promise<Response> {
     throw new HttpError(502, "api_error", `GitHub did not accept the review: HTTP ${response?.status}`);
   }
 
-  if (!cleared) await setStatus("mark the commit as not approved", "failure");
+  if (!cleared) await setCheck("mark the commit as not approved", "failure");
   if (event === "APPROVE") {
     // Repositories dismiss an approval when a push follows it. A push just before it,
     // after we last looked, would leave it standing.
     await renewToken();
     const current = await getPullRequest(token, run.repository, run.pull).catch(() => undefined);
     if (current && !isOutdated(current)) {
-      await setStatus("mark the commit as approved", "success");
+      await setCheck("mark the commit as approved", "success");
     } else {
       await mustPost("withdraw an outdated approval", `pulls/${run.pull}/reviews`, withdrawal(claim.commit));
-      await setStatus("mark the commit as not approved", "failure");
+      await setCheck("mark the commit as not approved", "failure");
       event = "REQUEST_CHANGES";
     }
   }

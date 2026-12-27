@@ -71,8 +71,8 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
     accessLifetime: 28800,
     refreshes: 0,
     reviewStatuses: [] as number[],
-    // Replies to the next commit statuses. 0 drops the connection.
-    statusCodes: [] as number[],
+    // Replies to the next checks. 0 drops the connection.
+    checkStatuses: [] as number[],
     withdrawalLost: false,
     pullAvailable: true,
     keysAvailable: true,
@@ -80,8 +80,8 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
     onReview: () => {},
     anthropic: async (_: Call) => new Response("reply"),
     to: (part: string) => world.calls.filter(({ url }) => url.includes(part)),
-    statuses: () => world.to("/statuses/").map(({ url, body }) => ({ commit: url.split("/").at(-1), ...JSON.parse(body) })),
-    states: () => world.statuses().map(({ state }) => state),
+    checks: () => world.to("/check-runs").map(({ body }) => JSON.parse(body)),
+    states: () => world.checks().map(({ status, conclusion }) => (status === "completed" ? conclusion : status)),
     reviews: () => world.to("/reviews").map(({ body }) => JSON.parse(body)),
     post: (path: string, token?: string, body: unknown = {}) =>
       runtime.dispatchFetch(`https://proxy.test${path}`, {
@@ -140,8 +140,8 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
           world.onReview();
           return Response.json({ html_url: "https://github.com/review" }, { status });
         }
-        if (call.method === "POST" && url.pathname.startsWith("/repos/krelinga/example/statuses/")) {
-          const status = world.statusCodes.shift() ?? 201;
+        if (call.method === "POST" && url.pathname === "/repos/krelinga/example/check-runs") {
+          const status = world.checkStatuses.shift() ?? 201;
           if (!status) throw new Error("connection lost");
           return Response.json({}, { status });
         }

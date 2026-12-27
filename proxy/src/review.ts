@@ -96,14 +96,21 @@ export const withdrawal = (commit: string): Review => ({
   body: `Krelbot approved ${commit}, but the pull request changed at the same moment, or its state could not be confirmed. This withdraws the approval. Request \`krelbot\` again to review the current version.`,
 });
 
-// A status belongs to one commit, so a repository that requires this one cannot merge
+// A check belongs to one commit, so a repository that requires this one cannot merge
 // a commit that krelbot has not passed.
-export const writeStatus = (state: "pending" | "success" | "failure", url: string) => ({
-  context: "krelbot/review",
-  state,
-  description: { pending: "Posting the review. If this stays, request krelbot again", success: "Found no blocking problems", failure: "Not approved; see the review" }[state],
-  target_url: url,
-});
+//
+// The newest check with this name counts. GitHub credits checks to the app, which it
+// does not do for commit statuses.
+export const writeCheck = (state: "pending" | "success" | "failure", commit: string, url: string) => {
+  const title = { pending: "Posting the review. If this stays, request krelbot again", success: "Found no blocking problems", failure: "Not approved; see the review" }[state];
+  return {
+    name: "krelbot/review",
+    head_sha: commit,
+    details_url: url,
+    output: { title, summary: `See [the pull request](${url}).` },
+    ...(state === "pending" ? { status: "in_progress" } : { status: "completed", conclusion: state }),
+  };
+};
 
 const place = ({ path, line }: Finding) => shorten(line === null ? path : `${path}:${line}`, MAX_TEXT);
 
