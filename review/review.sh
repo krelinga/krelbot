@@ -5,7 +5,11 @@
 #
 # Usage: review.sh REPO BASE DESCRIPTION_FILE OUT_DIR
 # Needs ANTHROPIC_BASE_URL (the proxy) and CLAUDE_CODE_OAUTH_TOKEN (its session
-# token, not a real Claude token).
+# token, not a real Claude token). KRELBOT_FIRST_PASS can name a file with a
+# ready-made answer for the first pass, to test the second.
+#
+# Claude Code runs without permission checks, so run this only where the code under
+# review may do anything it likes. See "Permission checks" in docs/design.md.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -38,8 +42,7 @@ ask() {
     unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
     export CLAUDE_CONFIG_DIR=$config CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
     timeout "$TIMEOUT" claude -p --safe-mode --setting-sources user --strict-mcp-config \
-      --tools Bash,Read,Grep,Glob --allowedTools Bash,Read,Grep,Glob \
-      --permission-mode dontAsk --no-session-persistence \
+      --tools Bash,Read,Grep,Glob --permission-mode bypassPermissions --no-session-persistence \
       --model "$MODEL" --max-budget-usd "$BUDGET" \
       --output-format json --json-schema "$schema"
   ) >"$out/$name.raw.json" || die "the $name pass failed: $(jq -r '.result? // "no output"' "$out/$name.raw.json" 2>/dev/null || true)"
@@ -56,7 +59,11 @@ context() {
   printf '\nTo see the change, run: git diff %s...HEAD\n\n' "$base"
 }
 
-{ context; cat "$here/prompts/find.md"; } | ask find findings.schema.json
+if [[ -n ${KRELBOT_FIRST_PASS-} ]]; then
+  cp "$KRELBOT_FIRST_PASS" "$out/find.json"
+else
+  { context; cat "$here/prompts/find.md"; } | ask find findings.schema.json
+fi
 
 if jq -e '.findings == []' "$out/find.json" >/dev/null; then
   echo '{"verdicts":[]}' >"$out/refute.json"

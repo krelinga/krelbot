@@ -7,7 +7,8 @@
 #
 # A case is a directory with case.json, base/ (the repository before the change)
 # and change/ (files the change adds or replaces). A case can instead name two
-# commits of this repository.
+# commits of this repository. If it has first-pass.json, that stands in for the
+# first pass, to test how the second one handles those findings.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -44,10 +45,12 @@ fi
 # throwaway home, and none of this shell's credentials. This is not a sandbox: only
 # add cases you would be willing to run yourself.
 review() {
+  local first_pass=$dir/first-pass.json
   mkdir -p "$work/home"
   env -i PATH="$PATH" HOME="$work/home" LANG=C.UTF-8 \
     ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL-}" CLAUDE_CODE_OAUTH_TOKEN="${CLAUDE_CODE_OAUTH_TOKEN-}" \
-    ${KRELBOT_MODEL:+KRELBOT_MODEL="$KRELBOT_MODEL"} "$here/review.sh" "$@"
+    ${KRELBOT_MODEL:+KRELBOT_MODEL="$KRELBOT_MODEL"} \
+    KRELBOT_FIRST_PASS="$([[ ! -e $first_pass ]] || echo "$first_pass")" "$here/review.sh" "$@"
 }
 
 wrong=0

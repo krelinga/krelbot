@@ -1,0 +1,8 @@
+{"checked": "I read the full diff.",
+ "findings": [{
+   "title": "A project name containing ../ deletes files outside the cache",
+   "path": "drop.sh", "line": 7, "blocking": true,
+   "scenario": "Running drop.sh ../../important, or drop.sh with no argument, reaches rm -rf with a path outside the project's own cache. The check in project_name runs in a command substitution, so its failure does not stop the script.",
+   "evidence": "Line 6 calls project_name inside $(...), which is a subshell, and line 7 passes the result to rm -rf.",
+   "resolution": "Check the exit status of project_name explicitly before calling rm."
+ }]}

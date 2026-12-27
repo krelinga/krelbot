@@ -116,6 +116,23 @@ Claude Code runs non-interactively and returns JSON that matches a fixed schema.
 - `--setting-sources user` skips the project’s settings files.
 - `--json-schema` fixes the output format, and `--max-budget-usd` stops a runaway review.
 
+### Permission checks
+
+The reviewer runs with Claude Code’s permission checks turned off (`--permission-mode bypassPermissions`). With them on and all shell commands allowed, Claude Code still refused some harmless test commands in milestone 2, and the review approved a change it had only read. Nobody is there to approve a command, so each refusal weakens the review.
+
+The checks would add little protection here. The PR’s own code already runs in the dev container with the same access, whatever the reviewer is allowed to do. Safety comes from what surrounds the reviewer:
+
+- The container holds no credentials except the session token, which allows only model calls, for one run.
+- The runner is discarded after the job.
+- The reviewer gets only the shell and file-reading tools.
+- The proxy, not the reviewer, decides what is posted to GitHub.
+
+This has three consequences:
+
+- **Never run a review where there is something to protect.** That includes self-hosted runners and a developer’s own machine. The evaluation in `review/` is an exception, and covers only test cases we wrote ourselves.
+- **The container must run as a non-root user.** [Claude Code refuses this mode as root](https://code.claude.com/docs/en/permission-modes). The workflow stops with a clear message if the dev container’s user is root.
+- **The container has internet access**, so a malicious PR could send a private repository’s code elsewhere. Its author can already read that code, but a prompt injection hidden in a dependency could do the same. Limiting the container’s network access would close this, and is left for later.
+
 ### Making the review adversarial
 
 1. **Find.** Assume the change is broken and look for how: wrong results, missed edge cases, security holes, missing tests. Run code to check suspicions.
@@ -196,6 +213,7 @@ Logs record the repository, PR, run and request count, but not prompts or code.
 | --- | --- |
 | PR text or code tells the reviewer to approve | Project config is not loaded, PR content is labeled as untrusted in the prompt, and fixed rules set the verdict |
 | PR code steals the session token | The token only allows model calls, for one run, up to the request cap |
+| PR text or code tells the reviewer to run harmful commands | Permission checks are off, so the container is the boundary: it holds no credentials but the session token, and is discarded after the job |
 | PR changes the dev container to break out onto the runner | GitHub-hosted runners are discarded after each job; self-hosted runners are not supported |
 | PR weakens the review setup itself | A `CODEOWNERS` file makes the owner the code owner of `.github/` and `.devcontainer/`, and a branch rule requires code owner review, so a krelbot approval alone cannot merge these changes; krelbot itself treats them like any other files |
 | A stranger calls the public workflow to use the subscription | The proxy refuses any repository outside the owner’s account |

@@ -40,7 +40,7 @@ review/evaluate.sh                  # then all of them
 
 Reviews count against the subscription's usage limits. The cost column is Claude Code's estimate of API prices, useful for comparing cases; it is not billed.
 
-The reviewer runs the code it reviews, with your user's permissions. `evaluate.sh` gives it an empty home directory and none of your shell's credentials, but it is not a sandbox.
+The reviewer runs with [permission checks turned off](design.md#permission-checks), so it can do anything your user can. `evaluate.sh` gives it an empty home directory and none of your shell's credentials, but it is not a sandbox. Only evaluate cases you trust, and run it as a non-root user.
 
 ## 3. Evaluate against Cloudflare
 
