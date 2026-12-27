@@ -48,6 +48,8 @@ CONFIG
   no-config) wanted='The repository has no dev container config*' ;;
   no-bash) echo '{ "image": "alpine" }' >"$config"; wanted='Commands do not run in the dev container. It needs bash.' ;;
   broken-setup) echo "{ $image, \"postCreateCommand\": \"exit 1\" }" >"$config"; wanted='The dev container did not start, or its setup commands failed.' ;;
+  missing-mount) echo "{ $image, \"mounts\": [\"source=/nas/media,target=/nas/media,type=bind\"] }" >"$config"
+    wanted='The dev container did not start, or its setup commands failed.' ;;
   taken-folder) echo "{ $image, \"workspaceMount\": \"source=\${localWorkspaceFolder},target=/opt/x,type=bind\", \"workspaceFolder\": \"/opt\" }" >"$config"
     wanted='*puts the repository in /opt. Krelbot needs that path on the runner too, where it already exists.' ;;
   odd-folder) echo "{ $image, \"workspaceMount\": \"source=\${localWorkspaceFolder},target=/a b,type=bind\", \"workspaceFolder\": \"/a b\" }" >"$config"

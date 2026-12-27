@@ -80,7 +80,7 @@ jobs:
     uses: krelinga/krelbot/.github/workflows/review.yml@v1
 ```
 
-The review logic lives in the reusable workflow in this repository, so improvements reach every repository without edits there. Keep this repository public so that both public and private repositories can call it.
+The review logic lives in the reusable workflow in this repository, so improvements reach every repository without edits there. Keep this repository public so that both public and private repositories can call it. It does not use `pull-requests: read` yet. That is for reading earlier review threads, and a repository would otherwise have to change its file when krelbot starts to.
 
 GitHub does not run `pull_request` workflows while a PR has merge conflicts, so a request on a conflicted PR does nothing until it is resolved and re-requested.
 
@@ -104,13 +104,13 @@ The reusable workflow is one job on a GitHub-hosted runner.
 
 1. **Start a session.** Request an OIDC token and exchange it at the proxy for a session token tied to this repository, PR and commit.
 2. **Check out** the commit the proxy returned twice, with full history, without leaving the GitHub token in the git config. One checkout is for the reviewer to read, the other for the dev container to change.
-3. **Gather context** on the runner: PR description, diff, existing review threads, and the base branch’s `CLAUDE.md`.
-4. **Start the dev container** from the PR’s own config, with the `devcontainer` CLI, and run its setup commands. The CLI gets a clean environment, because a config can copy the runner’s variables into the container, including those for requesting identity tokens.
-5. **Install Claude Code and check how it behaves.** The review starts only if the check passes.
+3. **Gather context** on the runner: PR description, diff, and the base branch’s `CLAUDE.md`. Existing review threads are not read yet.
+4. **Install Claude Code.**
+5. **Start the dev container** from the PR’s own config, with the `devcontainer` CLI, and run its setup commands. The CLI gets a clean environment, because a config can copy the runner’s variables into the container, including those for requesting identity tokens. Then **check how Claude Code behaves** with it. The review starts only if the check passes.
 6. **Run Claude Code** on the runner, as a user with no privileges, with `ANTHROPIC_BASE_URL` set to the proxy and `CLAUDE_CODE_OAUTH_TOKEN` set to the session token (NOT a real claude code oauth token).
 7. **Submit** the findings to the proxy, using a new OIDC token. The proxy posts the review. If an earlier step failed, it posts a comment saying so.
 
-The scripts and prompts come from this repository, at the workflow’s own commit, never from the PR. The proxy trusts whatever workflow the `v1` tag points to, so a ruleset lets only the owner move that tag.
+The workflow is `.github/workflows/review.yml`. Its scripts are in `workflow/`, and the review itself is in `review/`. They come from this repository, at the workflow’s own commit, never from the PR. The proxy trusts whatever workflow the `v1` tag points to, so a ruleset lets only the owner move that tag.
 
 A newer request for the same PR cancels the older run.
 
@@ -197,7 +197,7 @@ Authors will eventually be agents too, so GitHub’s own review states carry the
 - **A comment that says it is not an approval** means the same for a stacked PR. The author has nothing to fix, and re-requests `krelbot` once the PR targets the default branch.
 - **Approved but still blocked** has two common causes. If `krelbot/review` has not passed on the latest commit, re-requesting `krelbot` is the fix. If it has, the PR touches files with a code owner, such as `.github/` or `.devcontainer/`. Re-requesting will not help then, so the author agent stops and asks a human to review.
 
-Each inline comment states the problem, a concrete failure scenario and what would resolve it, so an agent can act on it without more context. On a re-review, krelbot checks its earlier findings first. Author agents need an account other than `krelbot`, because GitHub does not let authors approve their own PRs.
+Each inline comment states the problem, a concrete failure scenario and what would resolve it, so an agent can act on it without more context. On a re-review, krelbot should check its earlier findings first, which is not built yet. Author agents need an account other than `krelbot`, because GitHub does not let authors approve their own PRs.
 
 Krelbot responds every time it is requested and sets no limit on rounds. The author agent decides when to stop re-requesting and bring in a human, so each repository can set its own policy in its agent’s instructions.
 

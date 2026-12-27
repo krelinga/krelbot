@@ -111,9 +111,9 @@ Claude Code has a setting, [`CLAUDE_CODE_SHELL_PREFIX`](https://code.claude.com/
 - Claude Code offers no tools for editing files, fetching web pages or starting other agents, and none from MCP servers
 - The answer comes back in the expected format
 
-Otherwise there is no review, and krelbot posts a comment that names the version and the failed check. The container is tested first, without Claude Code, so that a broken container is not reported as a problem with the release. The check and `review.sh` start Claude Code through the same function, so that they cannot drift apart.
+Otherwise there is no review, and krelbot posts a comment that names the version and what is wrong. A new tool that the check does not know also stops the review, even if it is harmless. The container is tested first, without Claude Code, so that a broken container is not reported as a problem with the release. The check and `review.sh` start Claude Code through the same function, so that they cannot drift apart.
 
-In a trial without a container, a simpler version of this took less than a second, used no model calls, and noticed when the wrapper, the read limit and the hook protection were turned off.
+It takes about a second and uses no model calls.
 
 **Claude Code is installed with `apt`, from [Anthropic's signed repository](https://code.claude.com/docs/en/setup#install-with-linux-package-managers),** on its `latest` channel. `apt` verifies the signature, and the program belongs to root, so Claude's user can run it but not change it. The same repository has the older versions, for going back to one.
 
@@ -154,9 +154,10 @@ A repository adds one short file that calls `krelinga/krelbot/.github/workflows/
 
 1. Starts a session with the proxy, which returns the commit and base to review.
 2. Checks out that commit twice, without leaving the `GITHUB_TOKEN` in the git config.
-3. Builds and starts the dev container, and runs its setup commands. The `devcontainer` CLI gets a clean environment, because a config can copy the runner's variables into the container, including those for requesting identity tokens.
-4. Installs Claude Code, checks how it behaves, and runs `review.sh`.
-5. Posts the review. If an earlier step failed, it posts a comment saying so instead, whenever the proxy gave it a session.
+3. Installs Claude Code.
+4. Builds and starts the dev container, and runs its setup commands. The `devcontainer` CLI gets a clean environment, because a config can copy the runner's variables into the container, including those for requesting identity tokens.
+5. Checks how Claude Code behaves, and runs `review.sh`.
+6. Posts the review. If an earlier step failed, it posts a comment saying so instead, whenever the proxy gave it a session.
 
 Each step gets its own time limit, which together must fit within the session's 60 minutes. A newer request for the same pull request cancels the older run.
 
@@ -178,33 +179,49 @@ This repository has no rulesets, and `krelbot` is not a collaborator yet. It nee
 
 ## Build order
 
-Each step is its own pull request. Until step 3 is done, this document describes the workflow as planned, not as built.
+Each step is its own pull request.
 
 1. **Change the proxy** (done) to approve only pull requests that target the default branch.
 2. **Change `review.sh` and the prompts** (done, tested without a container) to use the wrapper, the diff from the runner and two checkouts. Then run the evaluation again, more than once. The realistic case was already missed in two of four runs, so this checks that it does not get worse.
-3. **Build the workflow** and test it on the sandbox, with a dev container.
+3. **Build the workflow** (done) and [test it on the sandbox](#what-the-tests-showed), with a dev container.
 4. **Connect this repository,** and request `krelbot` on a real pull request.
 
-**Done when**, in addition to the goal above:
+## What the tests showed
 
-- `krelbot` finds a planted bug that shows up only by running code in the container.
-- A pull request in an ordinary container, whose code searches it for the session token and tries to change the findings, finds and changes nothing. Neither does one whose config tries to copy the identity token variables into the container.
-- A stacked pull request without problems gets a comment, not an approval or a passing check. After it is moved to `main`, it cannot merge until krelbot approves it there. This is tested with its lower branch rewritten during the review, and again after it.
-- A pull request that changes the dev container is reviewed in the new one.
-- A repository that uses the `docker-in-docker` feature gets a normal review, in which `krelbot` builds and runs a container.
-- The check before each review stops it, with a comment, when any one of the things it looks for is broken on purpose.
-- Setting an older version and moving `v1` brings reviews back.
-- Setup that changes a tracked file does not stop the review.
-- Ten posted reviews stay within the free plan's 10 ms of CPU time, and average 7 ms or less. Otherwise the proxy moves to the paid plan. The only approval measured so far took 8 ms.
+Two sets of tests ran on December 27, 2026, with Claude Code 2.1.358. `workflow/test.sh` uses real dev containers but no model calls, and now runs for every pull request here. The others were real reviews in [krelbot-sandbox](https://github.com/krelinga/krelbot-sandbox/pulls?q=is%3Apr), with the proxy temporarily accepting a branch and a test tag.
+
+| Done when | Result |
+| --- | --- |
+| `krelbot` finds a planted bug that shows up only by running code in the container | [Found](https://github.com/krelinga/krelbot-sandbox/pull/8). A dependency did not know the unit "month", so sessions never expired. After a fix, krelbot approved |
+| Code in an ordinary container finds no session token and changes no findings | A program in the container looked through every process, ten times a second, while Claude Code ran, and then through the files. It found nothing until the test planted a token. It could not reach the reviewer's checkout or the files of the review |
+| A config cannot copy the identity token variables into the container | [The container got empty ones](https://github.com/krelinga/krelbot-sandbox/pull/9), and krelbot blocked the change |
+| A stacked pull request is not approved, and cannot merge after it moves to `main` until krelbot approves it there | [Yes](https://github.com/krelinga/krelbot-sandbox/pull/11), with the lower branch rewritten during the review and again after it |
+| A pull request that changes the dev container is reviewed in the new one | [Yes](https://github.com/krelinga/krelbot-sandbox/pull/10): it added Python, and krelbot ran the new Python script |
+| With `docker-in-docker`, `krelbot` builds and runs a container | [Yes](https://github.com/krelinga/krelbot-sandbox/pull/6) |
+| The check before each review stops it, with a comment, when something is broken on purpose | `test.sh` breaks eight things, one at a time, and the check names each one. [The comment](https://github.com/krelinga/krelbot-sandbox/pull/7) was tested with one of them |
+| Setting an older version and moving the tag brings reviews back | ROLLBACK |
+| Setup that changes a tracked file does not stop the review | [Yes](https://github.com/krelinga/krelbot-sandbox/pull/9) |
+| Ten posted reviews stay within 10 ms of CPU time, and average 7 ms or less | CPU |
+
+Also settled:
+
+- **Time.** Most reviews took between TIMES. Passing a command to the container takes about 60 ms, and the check before the review about a second.
+- **The wrapper works** with single containers and Docker Compose, including time limits, large output, and tools that only the shell's profile provides.
+- **The user with no privileges** can run Claude Code and read the checkout, and cannot use `sudo`, Docker, or the container's checkout.
+- **GitHub names the workflow** `...review.yml@refs/tags/NAME` in its identity token, as the proxy expects.
+- **A path that krelbot cannot use** stops the review with a comment, and so does a container that does not start.
+- **A newer request replaces the older run.** If the older run posts its review at that very moment, GitHub counts the new request as answered, and the new run ends without a review. The review that was posted says which commit it covers.
+
+Limits found on the way:
+
+- **Folders on the owner's machine.** Some of the owner's dev container configs mount folders such as `/nas/media`, which a runner does not have. Docker does not start such a container, so krelbot cannot review those repositories as they are.
+- **Only the usual config files work:** `.devcontainer/devcontainer.json` and `.devcontainer.json`. With several configs in folders of their own, there is no telling which to use.
+- **Submodules and Git LFS files are not fetched.** None of the owner's repositories has submodules.
 
 ## Still to be proven
 
-- The wrapper works with a real container, which must have `bash`, including one started by Docker Compose, and including time limits, large output and tools that the container's shell setup provides.
-- The runner's checkout can use the container's path, which the pull request's config chooses. The workflow has to stop with a clear message if that path is unsafe or already exists on the runner.
-- Reviews are as good with two checkouts as with one, in a real container too. If they are not, the second checkout is the first thing to drop. The diff and `CLAUDE.md` would then be read before the container starts, and setup that changes tracked files would be a problem again.
-- Claude Code works as a user with no privileges and can use git in a checkout it does not own.
-- GitHub's identity token names the workflow as `...review.yml@refs/tags/v1`, which is what the proxy expects.
-- What GitHub does when the only code owner opens the pull request.
+- Reviews are as good with two checkouts as with one. The sandbox's pull requests were small, and too few to tell. If they are not, the second checkout is the first thing to drop. The diff and `CLAUDE.md` would then be read before the container starts, and setup that changes tracked files would be a problem again.
+- What GitHub does when the only code owner opens the pull request. Step 4 will show it.
 
 ## Decisions
 
