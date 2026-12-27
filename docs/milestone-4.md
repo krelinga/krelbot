@@ -1,6 +1,6 @@
-# Milestone 4: connect the workflow (proposal)
+# Milestone 4: connect the workflow
 
-Dec 27, 2026. Nothing here is built yet.
+Dec 27, 2026. This is the accepted plan and the reasons for it. [design.md](design.md) has the decisions, and is the one to follow if they differ. [Build order](#build-order) lists the steps.
 
 **Goal:** requesting `krelbot` on a pull request in this repository produces a real review, with builds and tests run in the repository's dev container.
 
@@ -8,7 +8,7 @@ Dec 27, 2026. Nothing here is built yet.
 
 A pull request's dev container config can run commands on the runner, and its code can tamper with its own review. The runner is a virtual machine that GitHub discards after the job, and it never holds the owner's Claude token or `krelbot`'s GitHub login. What is at stake is mostly the review itself, so the question is how well to protect that.
 
-The proposal is to **keep the workflow as one job, and to move Claude Code out of the dev container**:
+The plan is to **keep the workflow as one job, and to move Claude Code out of the dev container**:
 
 1. **Run Claude Code on the runner, as a user with no privileges, and only its shell commands in the dev container.** As long as the pull request's config leaves the container ordinary, code in it cannot reach the reviewer, its session token or its findings.
 2. **Use the pull request's own dev container config, whatever it asks for,** including Docker-in-Docker. Such a config can take over the runner and fake its own review, and that risk is accepted.
@@ -174,7 +174,7 @@ This repository has no rulesets, and `krelbot` is not a collaborator yet. It nee
 
 ## Build order
 
-Each step is its own pull request.
+Each step is its own pull request. Until step 3 is done, this document describes the workflow as planned, not as built.
 
 1. **Change the proxy** to approve only pull requests that target the default branch.
 2. **Change `review.sh` and the prompts** to use the wrapper, the diff from the runner and two checkouts. Then run the evaluation again, more than once. The realistic case was already missed in two of four runs, so this checks that it does not get worse.
@@ -201,15 +201,6 @@ Each step is its own pull request.
 - Claude Code works as a user with no privileges and can use git in a checkout it does not own.
 - GitHub's identity token names the workflow as `...review.yml@refs/tags/v1`, which is what the proxy expects.
 - What GitHub does when the only code owner opens the pull request.
-
-## Changes to the design
-
-If this is accepted, these parts of [design.md](design.md) change:
-
-- The architecture diagram, the summary, the goals and the review workflow, which all put Claude Code in the container
-- "Making the review adversarial" and "Tying an approval to a commit", which gain the rule about approvals
-- "Permission checks", whose reasons no longer hold: the container's limits, the non-root rule, and never running a review where there is something to protect
-- The security table, the advice to require a human approval, and the milestone 4 entry in the build plan, which says to split the workflow. So does [milestone 3](milestone-3.md).
 
 ## Decisions
 

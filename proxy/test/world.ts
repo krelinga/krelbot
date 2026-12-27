@@ -61,7 +61,7 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
     pull: {
       state: "open",
       head: { sha: "c0ffee", repo: { id: 42 } as { id: number } | null },
-      base: { ref: "main", sha: "ba5e", repo: { id: 42 } },
+      base: { ref: "main", sha: "ba5e", repo: { id: 42, default_branch: "main" } },
       requested_reviewers: [{ login: "someone" }, { login: "krelbot" }],
     },
     calls: [] as Call[],

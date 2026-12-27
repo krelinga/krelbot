@@ -102,7 +102,7 @@ export async function github(token: string, method: "GET" | "POST" | "PATCH", pa
 export interface PullRequest {
   state: string;
   head: { sha: string; repo: { id: number } | null };
-  base: { ref: string; sha: string; repo: { id: number } };
+  base: { ref: string; sha: string; repo: { id: number; default_branch: string } };
   requested_reviewers: { login: string }[];
 }
 
