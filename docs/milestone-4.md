@@ -117,7 +117,7 @@ In a trial without a container, a simpler version of this took less than a secon
 
 **The runner's normal user never runs the release.** It only downloads it and verifies its checksum. The program belongs to root, so that Claude's user cannot change it between the check and the review. The official install script is not used, because it runs the program as whoever installs it.
 
-**The check cannot recognize a malicious release,** and with `latest` there is little time for others to notice one first. Such a release would hold the session token and write the findings. It could fake the review of every pull request that krelbot handles, and send private code elsewhere. This is accepted too.
+**The check cannot recognize a malicious release,** and with `latest` there is little time for others to notice one first. Such a release would hold the session token and write the findings. It could fake the review of every pull request that krelbot handles, and send private code elsewhere. That is the price of using `latest`; a pinned or older release would only make it less likely.
 
 The check also says nothing about how good the reviews are. Each review names the Claude Code version it used, so that a drop in quality can be traced.
 
