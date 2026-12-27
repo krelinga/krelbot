@@ -68,6 +68,9 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
     accessLifetime: 28800,
     refreshes: 0,
     reviewStatuses: [] as number[],
+    keysAvailable: true,
+    // Runs when GitHub receives a review.
+    onReview: () => {},
     anthropic: async (_: Call) => new Response("reply"),
     to: (part: string) => world.calls.filter(({ url }) => url.includes(part)),
     reviews: () => world.to("/reviews").map(({ body }) => JSON.parse(body)),
@@ -88,6 +91,7 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
     const url = new URL(request.url);
     switch (url.origin) {
       case "https://token.actions.githubusercontent.com":
+        if (!world.keysAvailable) return new Response("", { status: 500 });
         return Response.json({ keys: [{ ...githubKey.publicKey.export({ format: "jwk" }), kid: "key-1", alg: "RS256", use: "sig" }] });
       case "https://github.com": {
         const form = new URLSearchParams(call.body);
@@ -104,6 +108,7 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
         if (!call.headers.get("user-agent")) return new Response("{}", { status: 403 });
         if (call.method === "GET" && url.pathname === "/repos/krelinga/example/pulls/7") return Response.json(world.pull);
         if (call.method === "POST" && url.pathname === "/repos/krelinga/example/pulls/7/reviews") {
+          world.onReview();
           return Response.json({ html_url: "https://github.com/review" }, { status: world.reviewStatuses.shift() ?? 200 });
         }
         return new Response("{}", { status: 404 });

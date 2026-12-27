@@ -58,21 +58,30 @@ function decode(base64url: string): Uint8Array<ArrayBuffer> {
 }
 
 let keys = new Map<string, CryptoKey>();
-let keysFetched = 0;
+let lastAttempt = 0;
 
 // GitHub's keys are kept for an hour. An unknown key ID fetches them again, but at
-// most once a minute, because anyone can send one.
+// most once a minute, because anyone can send one. If GitHub is unavailable, the old
+// keys stay in use. Until there are any keys, every request may try to fetch them.
 async function signingKey(id: unknown): Promise<CryptoKey | undefined> {
-  const age = Date.now() - keysFetched;
-  if (age > 3_600_000 || (!keys.has(String(id)) && age > 60_000)) {
-    const response = await fetch(`${ISSUER}/.well-known/jwks`);
-    if (!response.ok) throw new HttpError(502, "api_error", "could not fetch GitHub's signing keys");
-    const { keys: published } = await response.json<{ keys: (JsonWebKey & { kid: string })[] }>();
-    const imported = published
-      .filter((key) => key.kty === "RSA")
-      .map(async (key) => [key.kid, await crypto.subtle.importKey("jwk", key, ALGORITHM, false, ["verify"])] as const);
-    keys = new Map(await Promise.all(imported));
-    keysFetched = Date.now();
+  const age = Date.now() - lastAttempt;
+  if (!keys.size || age > 3_600_000 || (!keys.has(String(id)) && age > 60_000)) {
+    lastAttempt = Date.now();
+    keys = await fetchKeys().catch((error) => {
+      console.error({ event: "could not fetch signing keys", reason: String(error) });
+      return keys;
+    });
+    if (!keys.size) throw new HttpError(502, "api_error", "could not fetch GitHub's signing keys");
   }
   return keys.get(String(id));
+}
+
+async function fetchKeys(): Promise<Map<string, CryptoKey>> {
+  const response = await fetch(`${ISSUER}/.well-known/jwks`);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const { keys: published } = await response.json<{ keys: (JsonWebKey & { kid: string })[] }>();
+  const imported = published
+    .filter((key) => key.kty === "RSA")
+    .map(async (key) => [key.kid, await crypto.subtle.importKey("jwk", key, ALGORITHM, false, ["verify"])] as const);
+  return new Map(await Promise.all(imported));
 }

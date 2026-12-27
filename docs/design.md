@@ -144,7 +144,7 @@ This has three consequences:
 | No blocking findings | Approval, with a short summary of what was checked |
 | One or more blocking findings | Formal request for changes, with a comment on each affected line |
 | Review failed or hit a usage limit | A comment saying so, never a verdict |
-| New commits arrived during the review, or the PR’s target branch changed | Comments marked with the reviewed commit, never a verdict |
+| New commits arrived during the review, or the PR’s target branch changed | Comments marked with the reviewed commit, never a verdict. If a push arrives in the instant before an approval, krelbot withdraws it with a request for changes |
 
 Style nits are left out. A finding that does not map to a line in the diff goes in the review summary, because GitHub can reject the whole review over one bad line reference. The runner works out which lines those are. If GitHub still rejects the review, the proxy puts every finding in the summary.
 
@@ -184,7 +184,7 @@ The repository, PR number and run come from the [token’s signed claims](https:
 
 ### Calling Anthropic
 
-The proxy must [pass `anthropic-version` and `anthropic-beta` through unchanged and stream without buffering](https://code.claude.com/docs/en/llm-gateway-protocol). It also counts requests per session. It does not restrict which models can be used: that would mean parsing every request, which risks the CPU limit, and the request cap already limits what a stolen session token can do.
+The proxy must [pass `anthropic-version` and `anthropic-beta` through unchanged and stream without buffering](https://code.claude.com/docs/en/llm-gateway-protocol). It also counts requests per session. It does not restrict which models can be used: that would mean parsing every request, which risks the CPU limit, and the expected model is already among the most expensive. The cap limits the number of requests but not their size, so a stolen session token could still use a large share of the allowance. Keep extra usage turned off for the account, so that this cannot cost money.
 
 **Credential.** The proxy holds a [one-year token from `claude setup-token`](https://code.claude.com/docs/en/authentication), which Anthropic provides for CI and scripts. The container passes its session token as `CLAUDE_CODE_OAUTH_TOKEN`, so the unmodified Claude Code client sends the headers a subscription login needs. The proxy replaces only the `Authorization` header. [Milestone 2](milestone-2.md) confirmed that this works.
 
@@ -197,7 +197,7 @@ The proxy must [pass `anthropic-version` and `anthropic-beta` through unchanged 
 The proxy is a TypeScript Cloudflare Worker with SQLite-backed Durable Objects, Cloudflare’s small stateful units, for storage.
 
 - **Long streams work.** Workers have [no hard time limit while the caller stays connected](https://developers.cloudflare.com/workers/platform/limits/), and waiting on Anthropic does not count as CPU time.
-- **Token refresh is safe.** One Durable Object owns the GitHub token pair and refreshes it one request at a time. It refreshes at least monthly, so that the refresh token does not expire unused.
+- **Token refresh is safe.** One Durable Object owns the GitHub token pair and refreshes it one request at a time. It refreshes at least monthly, so that the refresh token does not expire unused. If the Worker is interrupted between GitHub replacing the tokens and storing them, `krelbot` has to authorize the app again.
 - **Sessions are isolated.** Each run gets its own Durable Object, holding its PR, commit, expiry and request count.
 - **Secrets are few.** The Claude token is stored as a Worker secret, and so is the GitHub refresh token that starts `krelbot`’s login. GitHub accepts that one once; the Durable Object holds the tokens that follow. Setting a new one logs `krelbot` in again. The app’s client secret is not needed, because `krelbot` authorizes the app through device flow, and [those tokens refresh without it](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens).
 
@@ -229,7 +229,7 @@ The riskiest assumptions come first, and each milestone ends with something that
 1. **Prove the GitHub identity (done).** Create the app, authorize it as `krelbot`, and post both verdicts by script. Done when a request for changes blocks a test PR, and a later approval unblocks it and satisfies a branch rule requiring one approval.
 2. **Prove the review locally (done, [with limits](milestone-2.md)).** Run Claude Code in a dev container against saved PRs, some with known bugs, through a minimal Worker that swaps the token. Done when a full review streams through the Worker, the output is valid JSON, and the known bugs are found without excessive false alarms.
 3. **Build the proxy.** Extend the Worker with sessions, identity checks and review posting, and deploy it to Cloudflare. Done when a full review through the deployed Worker stays within the plan’s CPU limit, and requests with a wrong workflow, owner, PR or expired token are all refused in tests.
-4. **Connect the workflow.** Use this repository as the first one reviewed. Done when requesting `krelbot` here produces a real review. Decide what to do when a dev container’s setup changes tracked files, because `review.sh` refuses to start then.
+4. **Connect the workflow.** Use this repository as the first one reviewed. Done when requesting `krelbot` here produces a real review. Decide what to do when a dev container’s setup changes tracked files, because `review.sh` refuses to start then. Also decide how to split the workflow into jobs: a PR’s dev container config can [run commands on the runner itself](https://containers.dev/implementors/json_reference/), so a single job would let the PR’s code request identity tokens and post its own review.
 5. **Add a second repository** and write the setup guide. Done when setup needs only the three documented steps.
 
 ## Follow-ups

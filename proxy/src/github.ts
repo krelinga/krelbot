@@ -78,10 +78,14 @@ export class GitHubLogin extends DurableObject<Env> {
   }
 }
 
-// Calls GitHub as krelbot.
-export async function github(env: Env, method: "GET" | "POST", path: string, body?: unknown): Promise<Response> {
+// Returns a token that acts as krelbot.
+export async function logIn(env: Env): Promise<string> {
   const token = await env.GITHUB_LOGIN.getByName("krelbot").accessToken();
   if (!token) throw new HttpError(502, "api_error", "could not log in to GitHub; krelbot may need to authorize the app again");
+  return token;
+}
+
+export async function github(token: string, method: "GET" | "POST", path: string, body?: unknown): Promise<Response> {
   return fetch(`https://api.github.com${path}`, {
     method,
     headers: {
@@ -102,8 +106,8 @@ export interface PullRequest {
   requested_reviewers: { login: string }[];
 }
 
-export async function getPullRequest(env: Env, repository: string, pull: number): Promise<PullRequest> {
-  const response = await github(env, "GET", `/repos/${repository}/pulls/${pull}`);
+export async function getPullRequest(token: string, repository: string, pull: number): Promise<PullRequest> {
+  const response = await github(token, "GET", `/repos/${repository}/pulls/${pull}`);
   if (!response.ok) throw new HttpError(502, "api_error", `could not read the pull request: HTTP ${response.status}`);
   return response.json();
 }

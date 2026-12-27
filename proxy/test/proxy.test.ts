@@ -78,6 +78,7 @@ test("refuses pull requests that krelbot should not review", async (t) => {
   for (const [name, changes, reason] of [
     ["closed", { state: "closed" }, /not open/],
     ["from a fork", { head: { sha: "c0ffee", repo: { id: 43 } } }, /forks/],
+    ["in another repository", { base: { ...original.base, repo: { id: 43 } } }, /forks/],
     ["from a deleted fork", { head: { sha: "c0ffee", repo: null } }, /forks/],
     ["not requested", { requested_reviewers: [{ login: "someone" }] }, /requested/],
   ] as const) {
@@ -282,6 +283,52 @@ test("can post again after GitHub refuses a review", async (t) => {
   world.reviewStatuses = [403];
   assert.equal((await world.post("/v1/gh/reviews", identity(), clean)).status, 502);
   assert.equal((await world.post("/v1/gh/reviews", identity(), clean)).status, 200);
+});
+
+test("withdraws an approval if a push arrives just before it", async (t) => {
+  const world = await createWorld(t);
+  const original = world.pull;
+  for (const [run_id, onReview] of [
+    ["1", () => (world.pull = { ...original, head: { ...original.head, sha: "newer" } })],
+    ["2", () => (world.accessToken = "revoked during the review")],
+  ] as const) {
+    world.pull = original;
+    world.onReview = () => {};
+    await world.start({ run_id });
+    world.onReview = onReview;
+    const response = await world.post("/v1/gh/reviews", identity({ run_id }), clean);
+    const events = world.reviews().slice(-2).map(({ event }) => event);
+    assert.deepEqual(events, ["APPROVE", "REQUEST_CHANGES"]);
+    assert.equal(response.status, run_id === "1" ? 200 : 502);
+  }
+});
+
+test("posts nothing on a pull request that was closed", async (t) => {
+  const world = await createWorld(t);
+  await world.start();
+  world.pull = { ...world.pull, state: "closed" };
+  assert.equal((await world.post("/v1/gh/reviews", identity(), clean)).status, 403);
+  assert.equal(world.reviews().length, 0);
+});
+
+test("keeps blocking findings when the text is too long", async (t) => {
+  const world = await createWorld(t);
+  await world.start();
+  const long = "\u{1F600}".repeat(40_000);
+  const minor = Array(99).fill(finding({ blocking: false, line: null, scenario: long }));
+  await world.post("/v1/gh/reviews", identity(), { checked: `x${long}`, findings: [...minor, finding({ line: null, title: "The blocker" })] });
+  const [review] = world.reviews();
+  assert.equal(review.event, "REQUEST_CHANGES");
+  assert.ok(review.body.includes("The blocker") && review.body.length < 65_536);
+  assert.ok(review.body.isWellFormed());
+});
+
+test("says so when GitHub's keys are unavailable, and recovers", async (t) => {
+  const world = await createWorld(t);
+  world.keysAvailable = false;
+  assert.equal((await world.post("/v1/sessions", identity())).status, 502);
+  world.keysAvailable = true;
+  assert.equal((await world.post("/v1/sessions", identity())).status, 200);
 });
 
 test("does not risk posting twice when GitHub fails", async (t) => {
