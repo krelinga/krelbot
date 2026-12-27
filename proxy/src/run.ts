@@ -65,17 +65,19 @@ let lastAttempt = 0;
 // keys stay in use. Until there are any keys, every request may try to fetch them.
 async function signingKey(id: unknown): Promise<CryptoKey | undefined> {
   const age = Date.now() - lastAttempt;
+  let failed = false;
   if (!keys.size || age > 3_600_000 || (!keys.has(String(id)) && age > 60_000)) {
     lastAttempt = Date.now();
     keys = await fetchKeys().catch((error) => {
       console.error({ event: "could not fetch signing keys", reason: String(error) });
+      failed = true;
       return keys;
     });
     if (!keys.size) throw new HttpError(502, "api_error", "could not fetch GitHub's signing keys");
   }
   const key = keys.get(String(id));
-  // The key may be new, and either on its way or not fetched yet.
-  if (!key && age <= 60_000) throw new HttpError(503, "overloaded_error", "unknown signing key; try again in a minute");
+  // The key may be new, and not fetched yet.
+  if (!key && (failed || age <= 60_000)) throw new HttpError(503, "overloaded_error", "unknown signing key; try again in a minute");
   return key;
 }
 

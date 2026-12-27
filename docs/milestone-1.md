@@ -35,7 +35,10 @@ Go to **Settings > Developer settings > GitHub Apps > New GitHub App** and set:
 | Webhook > Active | Off |
 | Repository permissions > Contents | Read-only |
 | Repository permissions > Pull requests | Read and write |
+| Repository permissions > Commit statuses | Read and write (needed from milestone 3) |
 | Where can this GitHub App be installed? | Only on this account |
+
+If you change permissions later, they take effect only after you approve them for each installation, under **Settings > Applications**.
 
 Leave everything else unset. Copy the **Client ID** from the app's page. It is not a secret, and this milestone needs neither a client secret nor a private key.
 
