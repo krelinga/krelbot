@@ -10,9 +10,9 @@ A pull request's dev container config can run commands on the runner, and its co
 
 The proposal is to **keep the workflow as one job, and to move Claude Code out of the dev container**:
 
-1. **Use the default branch's dev container config,** and review only pull requests that target that branch.
-2. **Run Claude Code on the runner, as a user with no privileges, and only its shell commands in the dev container.** Code in an ordinary container then cannot reach the reviewer, its session token or its findings.
-3. **Allow Docker-in-Docker, and accept its risk.** It needs a privileged container, whose code can take over the runner and fake its own review.
+1. **Run Claude Code on the runner, as a user with no privileges, and only its shell commands in the dev container.** Code in an ordinary container then cannot reach the reviewer, its session token or its findings.
+2. **Use the pull request's own dev container config, whatever it asks for,** including Docker-in-Docker. Such a config can take over the runner and fake its own review, and that risk is accepted.
+3. **Review only pull requests that target the default branch.**
 4. **Do not split the workflow into jobs.** That would not stop a faked review.
 
 The last point goes against [issue #9](https://github.com/krelinga/krelbot/issues/9), so the reasons come first.
@@ -38,7 +38,7 @@ A split would also cost a safe way to hand over the session token, since GitHub 
 
 ## The accepted risk
 
-Docker-in-Docker needs a privileged container, and several of the repositories that krelbot is for use it. Code in such a container can take over the runner, and could then:
+Several of the repositories that krelbot is for use Docker-in-Docker, which needs a privileged container. Code in such a container can take over the runner. So can a pull request that changes the dev container config, for example by adding an `initializeCommand`, which runs on the runner. Code that controls the runner could then:
 
 - Fake the review of its own pull request, including an approval and a passing check
 - Use up the run's capped model calls
@@ -46,33 +46,34 @@ Docker-in-Docker needs a privileged container, and several of the repositories t
 
 It cannot post to other pull requests or get the real Claude and GitHub credentials, which never leave the proxy. Nothing it does to the runner outlives the job.
 
-This is accepted because only the owner and the owner's agents can open pull requests that krelbot reviews. The likelier dangers are a mistake or a bad dependency, and a bad dependency would have to target krelbot to fake a review. **Where a faked approval would do real harm, the repository should also require a human approval.**
+This is accepted because only the owner and the owner's agents can open pull requests that krelbot reviews. The likelier dangers are a mistake or a bad dependency, and a bad dependency would have to target krelbot to fake a review.
+
+Two rules limit what a faked approval is worth:
+
+- **Changes to the dev container config need the owner's review,** through `CODEOWNERS`. A pull request that uses its config to fake an approval still cannot merge without the owner. If `initializeCommand` runs a script stored elsewhere, that script needs a code owner too.
+- **Where a faked approval would do real harm, the repository should also require a human approval.** That matters most where the container is already privileged, because code there needs no config change.
 
 ## Where everything runs
 
-| Part | Where | Can code in an ordinary container reach it? | In a privileged one? |
+| Part | Where | Can code in an ordinary container reach it? | If it takes over the runner? |
 | --- | --- | --- | --- |
 | Identity token, posting | Runner, as its normal user | No | Yes |
 | Claude Code, its session token and its findings | Runner, as a user with no privileges | Not directly, but text in the pull request could mislead the reviewer | Yes |
 | The diff, and the checkout that Claude Code reads | Runner | No | Yes |
 | Shell commands, builds and tests, with their own checkout | Dev container | Yes | Yes |
 
-### Trusted config
+### The dev container config
 
-`initializeCommand` runs on the runner, and settings such as `privileged` can give a container control of it. Whether a repository takes that risk is for its owner to decide, not for each pull request, so the config must not come from the pull request.
+The workflow uses the config in the pull request, as any developer who checks it out would. Changes to the dev container are therefore tested like any others, and every feature of the `devcontainer` CLI can be used, including Docker Compose.
 
-**The pull request's target branch is not a safe source by itself,** because its author chooses it. They could target a branch with a hostile config, get an approval, and then change the target to `main`. So the proxy refuses to start a session unless the pull request targets the default branch. This also protects the `CLAUDE.md` that the reviewer is given. The cost is that a stacked pull request is reviewed only once it targets the default branch. Without a session, krelbot cannot post a comment, so the author sees only a failed run whose log gives the reason.
+### The target branch
 
-The workflow checks out the default branch's latest commit separately and passes its config with the CLI's `--config` option. `--override-config` must not be used: in a test, it took the Dockerfile from the pull request.
+The proxy refuses to start a session unless the pull request targets the default branch. Two things depend on the target, and its author chooses it:
 
-Two kinds of config are refused with a clear message:
+- **The base branch's `CLAUDE.md`,** which guides the reviewer. An author could target a branch with misleading guidance, get an approval, and then change the target to `main`.
+- **What was reviewed.** The `krelbot/review` check belongs to a commit, and does not change when the target does.
 
-- **`initializeCommand`.** Even a trusted one runs in the pull request's checkout, so it could start a script that the pull request has changed. That would hand over the runner in every repository, not only those that chose a privileged container.
-- **Docker Compose,** at first. Its paths would point at the default branch's files.
-
-Everything else is allowed. The setup guide has to say that `privileged`, the Docker socket, host mounts and some `runArgs` carry the risk above, and that some features, such as `docker-in-docker`, ask for them.
-
-**A pull request that changes the dev container is reviewed in the old one.** The new one is not tested, and the review says so. These changes need the owner's review anyway.
+The cost is that a stacked pull request is reviewed only once it targets the default branch. Without a session, krelbot cannot post a comment, so the author sees only a failed run whose log gives the reason.
 
 ### Claude Code on the runner
 
@@ -106,16 +107,16 @@ This also settles an open question: setup that changes tracked files no longer s
 - **Persuasion.** A pull request can contain text written to mislead the reviewer.
 - **False test results.** The pull request's code can make its own tests appear to pass.
 - **Leaks.** The container still has internet access.
-- **Container escapes,** through a privileged container or a flaw in Docker or Linux.
+- **Code that takes over the runner,** as described above, or through a flaw in Docker or Linux.
 
-So the design's rule stays: a krelbot approval is not a defense against a malicious collaborator. In a repository without a privileged container, it becomes much harder to forge, which matters most for a compromised dependency or an author agent that goes wrong.
+So the design's rule stays: a krelbot approval is not a defense against a malicious collaborator. In an ordinary container, a compromised dependency can no longer reach the review.
 
 ## The workflow
 
 A repository adds one short file that calls `krelinga/krelbot/.github/workflows/review.yml@v1` when `krelbot` is requested. That workflow, on a GitHub-hosted runner:
 
 1. Starts a session with the proxy, which returns the commit and base to review.
-2. Checks out that commit twice, and the default branch once.
+2. Checks out that commit twice.
 3. Builds and starts the dev container, and runs its setup commands, without giving it any tokens.
 4. Runs `review.sh`.
 5. Posts the review. If an earlier step failed, it posts a comment saying so instead, whenever the proxy gave it a session.
@@ -150,11 +151,9 @@ Each step is its own pull request.
 **Done when**, in addition to the goal above:
 
 - `krelbot` finds a planted bug that shows up only by running code in the container.
-- Hostile pull requests on the sandbox get nowhere:
-    - One that adds `initializeCommand`, `privileged` and a mount, and changes the Dockerfile. None of it is used.
-    - One that targets a branch with a hostile config. The proxy refuses it.
-    - One in an ordinary container, whose code searches it for the session token and tries to change the findings. It finds and changes nothing.
-- A default branch config that uses `initializeCommand` or Docker Compose stops the workflow.
+- A pull request in an ordinary container, whose code searches it for the session token and tries to change the findings, finds and changes nothing.
+- The proxy refuses a pull request that targets another branch.
+- A pull request that changes the dev container is reviewed in the new one.
 - A repository that uses the `docker-in-docker` feature gets a normal review, in which `krelbot` builds and runs a container.
 - The wrapper test fails when the wrapper is not used.
 - Setup that changes a tracked file does not stop the review.
@@ -177,9 +176,9 @@ If this is accepted, these parts of [design.md](design.md) change:
 - "Permission checks", whose reasons no longer hold: the container's limits, the non-root rule, and never running a review where there is something to protect
 - The security table, and the milestone 4 entry in the build plan, which says to split the workflow. So does [milestone 3](milestone-3.md).
 
-## Decisions for the owner
+## Decisions
 
-1. **One job, or split anyway?** Decided: one job. Issue #9 closes when the hostile pull requests above get nowhere. Docker-in-Docker is allowed, with the risk described above.
-2. **Is it acceptable that krelbot reviews only pull requests that target the default branch?** Recommended: yes.
-3. **Is it acceptable that changes to the dev container are reviewed in the old one?** Recommended: yes.
-4. **May the owner bypass code owner review on pull requests here?** Recommended: yes, until author agents have their own account.
+1. **One job, or split anyway?** Decided: one job. Issue #9 can be closed as not planned, because the risk it describes is accepted.
+2. **Is it acceptable that krelbot reviews only pull requests that target the default branch?** Decided: yes.
+3. **Whose dev container config is used?** Decided: the pull request's own.
+4. **May the owner bypass code owner review on pull requests here?** Decided: yes, until author agents have their own account.
