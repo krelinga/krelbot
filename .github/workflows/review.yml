@@ -27,16 +27,16 @@ jobs:
     timeout-minutes: 75
     env:
       PROXY: https://krelbot-proxy.krelinga.workers.dev
-      # If a new release fails the check below, set the last good version here (such as
-      # 2.1.358) and move the v1 tag to that commit. Then request krelbot again; the
-      # button to re-run a job would use the old workflow. Empty means the newest.
+      # Both are the newest release by default. If a new one breaks reviews, set the last
+      # good version here (such as 2.1.358 or 0.93.0) and move the v1 tag to that commit.
+      # Then request krelbot again; the button to re-run a job would use the old workflow.
       CLAUDE_CODE_VERSION: ""
-      DEVCONTAINER_CLI_VERSION: 0.93.0
+      DEVCONTAINER_CLI_VERSION: latest
     steps:
       # Everything that runs here comes from this workflow's own commit, never from the
       # pull request, even when that is a pull request in krelbot's repository.
       - name: Check out krelbot
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
@@ -48,7 +48,7 @@ jobs:
         run: krelbot/workflow/start-session.sh
       - name: Check out the pull request
         timeout-minutes: 5
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7
         with:
           ref: ${{ steps.session.outputs.commit }}
           path: pull-request

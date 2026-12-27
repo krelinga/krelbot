@@ -29,6 +29,7 @@ GIT_LFS_SKIP_SMUDGE=1 git -C "$state/reader" reset -q --hard
 
 because "The tool that starts dev containers could not be installed."
 npm install --silent --no-fund --no-audit --prefix "$state/cli" "@devcontainers/cli@$DEVCONTAINER_CLI_VERSION"
+echo "Dev container CLI $("$state/cli/node_modules/.bin/devcontainer" --version)"
 
 # A config can copy the runner's variables into the container, so give it almost none.
 # Many containers run as root, who does not own the checkout. Git would refuse to work

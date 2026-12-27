@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - run: review/test.sh
@@ -28,9 +28,9 @@ jobs:
         case: [user, root, compose, docker, no-config, no-bash, flaky-setup, broken-setup, missing-mount, taken-folder, home-folder, claude-folder, odd-folder]
     env:
       CLAUDE_CODE_VERSION: ""
-      DEVCONTAINER_CLI_VERSION: 0.93.0
+      DEVCONTAINER_CLI_VERSION: latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - run: workflow/test.sh ${{ matrix.case }}

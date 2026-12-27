@@ -121,7 +121,7 @@ The check says nothing about how good the reviews are. Each review names the Cla
 
 **If a release fails the check, reviews stop in every repository.** The way out is in one place: the owner sets an older version in krelbot's workflow and moves the `v1` tag to that commit. This works even while krelbot cannot approve the change, because the tag does not have to point to `main`. Once a newer release passes, the owner moves the tag back.
 
-**All scripts and prompts come from `krelinga/krelbot`, at the workflow's own commit.** In this repository, the pull request has its own copy of `review.sh`, and running that would put its code on the runner. All other tools and actions are pinned, and nothing is cached, because another job in the pull request's workflow could fill the cache.
+**All scripts and prompts come from `krelinga/krelbot`, at the workflow's own commit.** In this repository, the pull request has its own copy of `review.sh`, and running that would put its code on the runner. The `devcontainer` CLI is the newest release too, and the checkout action the newest 7.x. Pinning them would add little: they come from the dev container project and from GitHub, a dev container config already downloads unpinned images and features, and pinned versions go stale. If a new CLI breaks, the container does not start, and an older version can be set in the same place. Nothing is cached, because another job in the pull request's workflow could fill the cache.
 
 ### Two checkouts
 
