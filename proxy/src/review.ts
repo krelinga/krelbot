@@ -98,10 +98,10 @@ export const withdrawal = (commit: string): Review => ({
 
 // A status belongs to one commit, so a repository that requires this one cannot merge
 // a commit that krelbot has not passed.
-export const writeStatus = (event: "APPROVE" | "REQUEST_CHANGES", url: string) => ({
+export const writeStatus = (state: "pending" | "success" | "failure", url: string) => ({
   context: "krelbot/review",
-  state: event === "APPROVE" ? "success" : "failure",
-  description: event === "APPROVE" ? "Found no blocking problems" : "Not approved; see the review",
+  state,
+  description: { pending: "Posting the review", success: "Found no blocking problems", failure: "Not approved; see the review" }[state],
   target_url: url,
 });
 

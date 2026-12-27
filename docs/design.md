@@ -152,9 +152,10 @@ Style nits are left out. A finding that does not map to a line in the diff goes 
 
 GitHub records which commit a review was for, but its docs do not say that an approval counts only for that commit. A push that lands just before an approval could be merged without being reviewed. Withdrawing the approval afterwards can fail, or come too late.
 
-A commit status does not have this problem: it belongs to one commit, and a [required status must pass on the latest one](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks). So the proxy also sets a `krelbot/review` status on the commit it reviewed, and repositories require that status before merging. It passes when krelbot approves and fails when krelbot requests changes. If there is no verdict, the status is left alone.
+A commit status does not have this problem: it belongs to one commit, and a [required status must pass on the latest one](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks). So the proxy also sets a `krelbot/review` status on the commit it reviewed, and repositories require that status before merging. It passes when krelbot approves and fails when krelbot requests changes. If there is no verdict, the status is left alone. The proxy clears an earlier pass before it posts a verdict and sets a new one last, so a failure along the way leaves the commit without a pass.
 
-- Each repository’s ruleset must accept the status only from krelbot’s app, because anyone with write access can set one.
+- Each repository’s ruleset must accept the status only from krelbot’s app, because anyone with write access can set one. **This is unproven:** GitHub’s docs do not say whether a status set on behalf of `krelbot` counts as coming from the app. If it does not, the proxy would need the app’s private key to set the status as the app itself.
+- Require the status as well as an approval, not instead of one. A status belongs to a commit, so two PRs with the same head commit share it.
 - A status does not change when the PR’s target branch does, so the proxy still checks for that itself.
 - Once this works, decide whether withdrawing approvals is still worth keeping.
 
@@ -165,7 +166,7 @@ Authors will eventually be agents too, so GitHub’s own review states carry the
 - **Changes requested** means the author has work to do. Where approvals are required, it blocks merging until `krelbot` approves or someone dismisses the review.
 - **Re-requesting `krelbot`** means the author is ready for another look. A push alone does not start a review.
 - **Approved** means krelbot has no blocking findings on that commit.
-- **Approved but still blocked** means the PR touches files with a code owner, such as `.github/` or `.devcontainer/`. Re-requesting `krelbot` will not help, so the author agent stops and asks a human to review.
+- **Approved but still blocked** has two common causes. If `krelbot/review` has not passed on the latest commit, re-requesting `krelbot` is the fix. If it has, the PR touches files with a code owner, such as `.github/` or `.devcontainer/`. Re-requesting will not help then, so the author agent stops and asks a human to review.
 
 Each inline comment states the problem, a concrete failure scenario and what would resolve it, so an agent can act on it without more context. On a re-review, krelbot checks its earlier findings first. Author agents need an account other than `krelbot`, because GitHub does not let authors approve their own PRs.
 
@@ -173,13 +174,13 @@ Krelbot responds every time it is requested and sets no limit on rounds. The aut
 
 ## Auth proxy
 
-The proxy streams model calls through to Anthropic, but it is not a general GitHub proxy. For GitHub it offers one operation: post this run’s review. A stolen session token therefore cannot be used to call GitHub.
+The proxy streams model calls through to Anthropic, but it is not a general GitHub proxy. For GitHub it offers one operation: post this run’s review and the matching commit status. A stolen session token therefore cannot be used to call GitHub.
 
 | Endpoint | Caller proves identity with | What it does |
 | --- | --- | --- |
 | `POST /v1/sessions` | GitHub OIDC token | Checks the run and issues a session token |
 | `POST /anthropic/v1/messages` | Session token | Swaps in the subscription token and streams the response |
-| `POST /v1/gh/reviews` | A new OIDC token from the same run | Applies the verdict rules and posts as `krelbot` |
+| `POST /v1/gh/reviews` | A new OIDC token from the same run | Applies the verdict rules, posts as `krelbot` and sets the commit status |
 
 ### Starting a session
 
@@ -229,8 +230,8 @@ Logs record the repository, PR, run and request count, but not prompts or code.
 | PR changes the dev container to break out onto the runner | GitHub-hosted runners are discarded after each job; self-hosted runners are not supported |
 | PR weakens the review setup itself | A `CODEOWNERS` file makes the owner the code owner of `.github/` and `.devcontainer/`, and a branch rule requires code owner review, so a krelbot approval alone cannot merge these changes; krelbot itself treats them like any other files |
 | A stranger calls the public workflow to use the subscription | The proxy refuses any repository outside the owner’s account |
-| An approval outlives the code it covered | Reviews are tied to a commit; repositories should turn on dismissal of stale approvals |
-| The proxy is compromised | The app can read code and write to PRs but cannot push code; all credentials can be revoked in one place |
+| An approval outlives the code it covered | Repositories require the `krelbot/review` status, which belongs to one commit, and turn on dismissal of stale approvals |
+| The proxy is compromised | The app can read code, write to PRs and set commit statuses, which could satisfy required checks that accept any source, but it cannot push code; all credentials can be revoked in one place |
 
 ## Build plan
 
@@ -238,7 +239,7 @@ The riskiest assumptions come first, and each milestone ends with something that
 
 1. **Prove the GitHub identity (done).** Create the app, authorize it as `krelbot`, and post both verdicts by script. Done when a request for changes blocks a test PR, and a later approval unblocks it and satisfies a branch rule requiring one approval.
 2. **Prove the review locally (done, [with limits](milestone-2.md)).** Run Claude Code in a dev container against saved PRs, some with known bugs, through a minimal Worker that swaps the token. Done when a full review streams through the Worker, the output is valid JSON, and the known bugs are found without excessive false alarms.
-3. **Build the proxy.** Extend the Worker with sessions, identity checks, review posting and [a commit status](#tying-an-approval-to-a-commit), and deploy it to Cloudflare. Done when a full review through the deployed Worker stays within the plan’s CPU limit, and requests with a wrong workflow, owner, PR or expired token are all refused in tests.
+3. **Build the proxy.** Extend the Worker with sessions, identity checks, review posting and [a commit status](#tying-an-approval-to-a-commit), and deploy it to Cloudflare. Done when a full review through the deployed Worker stays within the plan’s CPU limit, and requests with a wrong workflow, owner, PR or expired token are all refused in tests. A test PR must also show that a ruleset accepts the `krelbot/review` status from krelbot’s app, and not from another account.
 4. **Connect the workflow.** Use this repository as the first one reviewed. Done when requesting `krelbot` here produces a real review. Decide what to do when a dev container’s setup changes tracked files, because `review.sh` refuses to start then. Also decide how to split the workflow into jobs: a PR’s dev container config can [run commands on the runner itself](https://containers.dev/implementors/json_reference/), so a single job would let the PR’s code request identity tokens and post its own review.
 5. **Add a second repository** and write the setup guide. Done when setup needs only the three documented steps.
 

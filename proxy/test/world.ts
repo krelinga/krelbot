@@ -71,7 +71,8 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
     accessLifetime: 28800,
     refreshes: 0,
     reviewStatuses: [] as number[],
-    statusCode: 201,
+    // Replies to the next commit statuses. 0 drops the connection.
+    statusCodes: [] as number[],
     withdrawalLost: false,
     pullAvailable: true,
     keysAvailable: true,
@@ -80,6 +81,7 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
     anthropic: async (_: Call) => new Response("reply"),
     to: (part: string) => world.calls.filter(({ url }) => url.includes(part)),
     statuses: () => world.to("/statuses/").map(({ url, body }) => ({ commit: url.split("/").at(-1), ...JSON.parse(body) })),
+    states: () => world.statuses().map(({ state }) => state),
     reviews: () => world.to("/reviews").map(({ body }) => JSON.parse(body)),
     post: (path: string, token?: string, body: unknown = {}) =>
       runtime.dispatchFetch(`https://proxy.test${path}`, {
@@ -106,7 +108,8 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
       response.writeHead(status, Object.fromEntries(headers));
       if (body) Readable.fromWeb(body as never).on("error", () => response.destroy()).pipe(response);
       else response.end();
-    } catch {
+    } catch (error) {
+      if ((error as Error).message !== "connection lost") console.error("The stand-in failed:", error);
       request.socket.destroy();
     }
   }
@@ -138,8 +141,9 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
           return Response.json({ html_url: "https://github.com/review" }, { status });
         }
         if (call.method === "POST" && url.pathname.startsWith("/repos/krelinga/example/statuses/")) {
-          if (!world.statusCode) throw new Error("connection lost");
-          return Response.json({}, { status: world.statusCode });
+          const status = world.statusCodes.shift() ?? 201;
+          if (!status) throw new Error("connection lost");
+          return Response.json({}, { status });
         }
         return new Response("{}", { status: 404 });
       case "https://api.anthropic.com":

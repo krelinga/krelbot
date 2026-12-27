@@ -38,6 +38,8 @@ Go to **Settings > Developer settings > GitHub Apps > New GitHub App** and set:
 | Repository permissions > Commit statuses | Read and write (needed from milestone 3) |
 | Where can this GitHub App be installed? | Only on this account |
 
+If you change permissions later, they take effect only after you approve them for each installation, under **Settings > Applications**.
+
 Leave everything else unset. Copy the **Client ID** from the app's page. It is not a secret, and this milestone needs neither a client secret nor a private key.
 
 Then choose **Install App** and install it on the test repository only.
