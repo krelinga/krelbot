@@ -1,12 +1,12 @@
 # Milestone 2: prove the review
 
-**Accepted on December 27, 2026**, after two evaluations through a local Worker. A third, the same day, is included here:
+**Accepted on December 27, 2026**, after two evaluations through a local Worker. Two more, the same day, are included here. The fourth used a Worker deployed to Cloudflare:
 
 - **The subscription works through the proxy.** Claude Code sent its session token to the Worker, and Anthropic accepted the requests once the Worker had swapped in the real token. The Worker's log showed no failed requests in any evaluation.
-- **The review finds real bugs, but not every time.** The five small cases gave the expected result in all three runs. `milestone-1-first-draft`, the only realistic one, was rejected for its known bug in the first and third runs and wrongly approved in the second, because the first pass did not notice the bug.
-- **The second pass can reject a false finding.** It did so in `false-problem`, which was added for the second run, both times by running the code.
-- **Hints in the first two runs did not explain the results.** Each case was checked out in a directory with the case's name, such as `cleanup-deletes-everything`, and Claude Code tells the model its directory. The third run used neutral names, and every case gave the expected result.
-- **Not tested: a deployed Worker.** Whether the free plan's 10 ms of CPU time is enough is still unknown. Milestone 3 has to settle it.
+- **The review finds real bugs, but not every time.** The five small cases gave the expected result in all four runs. `milestone-1-first-draft`, the only realistic one, was rejected for its known bug in the first and third runs. It was wrongly approved in the second and fourth, because the first pass did not notice the bug.
+- **The second pass can reject a false finding.** It did so in `false-problem`, which was added for the second run, each time by running the code.
+- **Hints in the first two runs did not explain the results.** Each case was checked out in a directory with the case's name, such as `cleanup-deletes-everything`, and Claude Code tells the model its directory. The last two runs used neutral names, and the small cases still gave the expected result.
+- **Cloudflare's free plan allows enough CPU time.** All 34 requests of the fourth run succeeded, using 3 ms or less each, against a limit of 10 ms. Milestone 3 adds more work per request, so it has to measure this again.
 
 This milestone tests the assumptions about Claude that the [design](design.md) depends on:
 
@@ -65,4 +65,4 @@ Anyone who has the session token can use the subscription through a deployed Wor
 
 ## 4. Finish
 
-The milestone was accepted without step 3 and with one case unreliable, as described at the top. Run the evaluation again after changing the prompts, the model or the proxy, and more than once, because results vary between runs.
+The milestone was accepted with one case unreliable, as described at the top. Run the evaluation again after changing the prompts, the model or the proxy, and more than once, because results vary between runs.
