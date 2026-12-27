@@ -45,7 +45,7 @@ CONFIG
     printf 'services:\n  app:\n    image: debian:stable-slim\n    command: sleep infinity\n    volumes: ["..:/work/app"]\n  other:\n    image: nginx:alpine\n' \
       >"$repo/.devcontainer/compose.yml" ;;
   docker) echo "{ $image, \"remoteUser\": \"root\", \"features\": { \"ghcr.io/devcontainers/features/docker-in-docker:2\": {} } }" >"$config" ;;
-  no-config) rm "$config"; wanted='The repository has no dev container config*' ;;
+  no-config) wanted='The repository has no dev container config*' ;;
   no-bash) echo '{ "image": "alpine" }' >"$config"; wanted='Commands do not run in the dev container. It needs bash.' ;;
   broken-setup) echo "{ $image, \"postCreateCommand\": \"exit 1\" }" >"$config"; wanted='The dev container did not start, or its setup commands failed.' ;;
   taken-folder) echo "{ $image, \"workspaceMount\": \"source=\${localWorkspaceFolder},target=/opt/x,type=bind\", \"workspaceFolder\": \"/opt\" }" >"$config"
@@ -128,12 +128,20 @@ case $name in
   compose) expect 'other services are running' '*nginx*' "$(run 'exec 3<>/dev/tcp/other/80; printf "GET / HTTP/1.0\r\n\r\n" >&3; cat <&3')" ;;
 esac
 
-# Claude Code. The check must pass, and notice when any one of these is broken.
+# Claude Code. Meanwhile, a program in the container looks for the session token.
 "$here/install-claude.sh"
+sudo docker exec -d --user root "$container" bash -c 'while sleep 0.1; do
+  cat /proc/[0-9]*/{environ,cmdline} 2>/dev/null | tr "\0" "\n" | grep "made-up-session-toke[n]" >>/tmp/seen; done'
+found() { sudo docker exec "$container" bash -c 'cat /tmp/seen; grep -rls "made-up-session-toke[n]" /tmp /home /root /workspaces /var /etc | grep -v /tmp/seen'; }
 expect 'the user of Claude Code cannot change the program' no "$(as_claude test -w "$(readlink -f "$(command -v claude)")" || echo no)"
 status=0
 "$here/check-claude.sh" || status=$?
 expect 'the check before each review passes' 0 "$status"
+expect 'the session token is not in the container' '' "$(found)"
+expect 'neither are the files of the review' '' \
+  "$(sudo docker exec "$container" find / -xdev '(' -name pull-request.diff -o -name shell-snapshots -o -name run-in-container ')' 2>/dev/null)"
+run 'echo made-up-session-token >/tmp/planted; TOKEN=made-up-session-token sleep 1'
+expect 'this test would have found the token' '*made-up-session-token*/tmp/planted*' "$(found)"
 if [[ $name == user ]]; then
   # broken WHAT WANTED SED_EXPRESSION : break a copy of the scripts, and start the check.
   broken() {

@@ -38,18 +38,19 @@ trap 'kill $!; rm -rf "$work"' EXIT
 for _ in {1..50}; do [[ ! -s $state/stand-in ]] || break; sleep 0.1; done
 
 status=0
-echo 'Follow the steps.' | ANTHROPIC_BASE_URL=http://127.0.0.1:$(head -1 "$state/stand-in") CLAUDE_CODE_OAUTH_TOKEN=made-up \
+echo 'Follow the steps.' | ANTHROPIC_BASE_URL=http://127.0.0.1:$(head -1 "$state/stand-in") CLAUDE_CODE_OAUTH_TOKEN=made-up-session-token \
   run_claude "$work/checkout" "$work/change" "$SHELL_WRAPPER" 60s \
   '{"type":"object","required":["answer"],"properties":{"answer":{"type":"string"}}}' >"$state/check.json" || status=$?
 cat "$state/check.json" "$state/stand-in"
 
-# The stand-in says what went wrong in the steps.
-problem=$(sed -n 's/^problem: //p' "$state/stand-in" | head -1)
-if [[ -z $problem ]] && { [[ -e $hook ]] || in_container "test -e $hook"; }; then problem="it runs hooks or MCP servers from the repository's settings"; fi
-if [[ -z $problem ]] && ! grep -qx finished "$state/stand-in"; then problem="it stopped early, with status $status"; fi
-if [[ -z $problem ]] && ! jq -e '(.is_error | not) and .structured_output == {answer: "done"}' "$state/check.json" >/dev/null; then
-  problem='it does not return the answer in the expected format'
+problems=$(sed -n 's/^problem: //p' "$state/stand-in" | sort -u)
+problem() { problems+="${problems:+$'\n'}$1"; }
+if [[ -e $hook ]] || in_container "test -e $hook"; then problem "it runs hooks or MCP servers from the repository's settings"; fi
+if ! grep -qx finished "$state/stand-in"; then
+  problem "it stopped early, with status $status"
+elif ! jq -e '(.is_error | not) and .structured_output == {answer: "done"}' "$state/check.json" >/dev/null; then
+  problem 'it does not return the answer in the expected format'
 fi
 in_container "rm /tmp/$container"
-[[ -z $problem ]] || die "$version does not behave as krelbot needs: $problem. The owner can set an older version in krelbot's workflow."
+[[ -z $problems ]] || die "$version does not behave as krelbot needs: ${problems//$'\n'/; }. The owner can set an older version in krelbot's workflow."
 echo "$version behaves as krelbot needs."
