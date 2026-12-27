@@ -21,7 +21,7 @@
 
     Two reviews are too few to show how much this varies, so milestone 4 has to keep measuring.
 
-**Not tested:** the review ran directly on the runner, not in a dev container, and in one job. Milestone 4 has to [split the workflow into jobs](https://github.com/krelinga/krelbot/issues/9).
+**Not tested:** the review ran directly on the runner, not in a dev container, and in one job. [Milestone 4](milestone-4.md) adds the dev container, and explains why the workflow stays one job.
 
 ## 1. Log in as `krelbot`
 

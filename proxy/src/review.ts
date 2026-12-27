@@ -23,6 +23,14 @@ export interface Review {
   comments?: { path: string; line: number; side: "RIGHT"; body: string }[];
 }
 
+export interface Target {
+  // The pull request changed since the review started.
+  outdated: boolean;
+  // It targets the default branch. Others get no approval.
+  approvable: boolean;
+  defaultBranch: string;
+}
+
 const MAX_FINDINGS = 100;
 // GitHub's limit is 65,536 characters.
 const MAX_BODY = 60_000;
@@ -57,7 +65,7 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 
 // Returns the review to post, and one to try if GitHub does not accept its comments.
 // One comment on a line outside the diff makes GitHub reject the whole review.
-export function writeReview(submission: Submission, commit: string, outdated: boolean): Review[] {
+export function writeReview(submission: Submission, commit: string, { outdated, approvable, defaultBranch }: Target): Review[] {
   if ("failed" in submission) {
     const body = `Krelbot could not finish this review: ${submission.failed}\n\nThis is not a verdict. Request \`krelbot\` again to retry.`;
     return [{ event: "COMMENT", body: shorten(body) }];
@@ -66,10 +74,12 @@ export function writeReview(submission: Submission, commit: string, outdated: bo
   // Blocking findings go first, so that they are the last to be cut off.
   const findings = submission.findings.toSorted((a, b) => Number(b.blocking) - Number(a.blocking));
   const blocking = findings.filter((finding) => finding.blocking).length;
-  const event = outdated ? "COMMENT" : blocking ? "REQUEST_CHANGES" : "APPROVE";
+  const event = outdated ? "COMMENT" : blocking ? "REQUEST_CHANGES" : approvable ? "APPROVE" : "COMMENT";
   const summary = [
     outdated && `**This is not a verdict.** The pull request changed during the review, which covers only ${commit}. Request \`krelbot\` again to review the current version.`,
     blocking ? `Found ${blocking} blocking ${blocking === 1 ? "problem" : "problems"}.` : "Found no blocking problems.",
+    !outdated && !blocking && !approvable &&
+      `**This is not an approval.** Krelbot approves only pull requests that target \`${defaultBranch}\`. Once this one does, request \`krelbot\` again. An earlier request for changes from krelbot stays until krelbot approves.`,
     `**Checked:** ${shorten(checked, MAX_TEXT)}`,
   ];
 

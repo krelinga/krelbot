@@ -108,7 +108,14 @@ async function postReview(request: Request, env: Env): Promise<Response> {
     checkId ??= (await response.json<{ id: number }>().catch(() => undefined))?.id;
   };
 
-  const reviews = writeReview(submission, claim.commit, isOutdated(pull));
+  const reviews = writeReview(submission, claim.commit, {
+    outdated: isOutdated(pull),
+    // Anyone may rewrite another branch, which can add changes to this pull request
+    // that krelbot has not seen. See "Which pull requests can be approved" in
+    // docs/design.md.
+    approvable: pull.base.ref === pull.base.repo.default_branch,
+    defaultBranch: pull.base.repo.default_branch,
+  });
   let { event } = reviews[0];
   let cleared = true;
   if (event !== "COMMENT") {

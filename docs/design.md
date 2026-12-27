@@ -4,22 +4,23 @@ Dec 27, 2026
 
 ## Summary
 
-Requesting `krelbot` as a reviewer on a pull request starts a GitHub Actions job in that repository. The job runs Claude Code inside the repository’s dev container. Krelbot then either approves the PR or formally requests changes, with inline comments. It serves only the owner’s own repositories.
+Requesting `krelbot` as a reviewer on a pull request starts a GitHub Actions job in that repository. The job runs Claude Code, which builds and tests the change in the repository’s dev container. Krelbot then either approves the PR or formally requests changes, with inline comments. It [approves only PRs that target the default branch](#which-pull-requests-can-be-approved). It serves only the owner’s own repositories.
 
 A small proxy holds every long-lived credential. Jobs prove who they are with GitHub’s short-lived OIDC identity token, so reviewed repositories store no secrets.
 
-Three decisions shape the rest of the design:
+Four decisions shape the rest of the design:
 
 - **Post reviews as the `krelbot` user, through the GitHub App.** The machine user authorizes the app once, and the proxy acts on its behalf.
 - **Run the proxy on Cloudflare Workers, using the owner’s Claude subscription.** There is no server to maintain and no per-token bill, but reviews count against the subscription’s usage limits.
-- **Keep GitHub write access out of the dev container.** Code from the PR runs there, so it gets only a capped, single-run token for model calls.
+- **Keep GitHub write access out of the job.** Code from the PR runs there, so it gets only a capped, single-run token for model calls. The proxy decides what is posted.
+- **Keep Claude Code out of the dev container.** It runs beside the container, and only its shell commands run inside. [Milestone 4](milestone-4.md) has the reasons.
 
 ## Goals and non-goals
 
 Goals for the first version:
 
 - Adding a repository takes three steps: install the app, add `krelbot` as a collaborator, and commit one short workflow file and a `CODEOWNERS` file.
-- Reviews can build the code and run its tests, because they run in the project’s own dev container.
+- Reviews can build the code and run its tests, in the project’s own dev container. Any config works, including one that uses Docker-in-Docker.
 - Re-requesting a review after a push produces a fresh review of the new commit.
 - Credentials are rotated in one place.
 
@@ -38,13 +39,15 @@ This repository holds two deliverables: a reusable GitHub Actions workflow and t
 flowchart LR
   subgraph runner[GitHub Actions runner]
     start["<b>Start the session</b><br/>Proves which PR this run is for<br/>and gets a session token"]
-    container["<b>Dev container: Claude Code</b><br/>Reviews the PR and runs its tests<br/>Holds only the session token"]
-    submit["<b>Submit the result</b><br/>Checks the findings file and<br/>sends it to the proxy"]
-    start --> container --> submit
+    claude["<b>Claude Code</b><br/>Reviews the PR, as a user<br/>with no privileges<br/>Holds only the session token"]
+    container["<b>Dev container</b><br/>Runs the PR’s code and tests<br/>Holds no credentials"]
+      submit["<b>Submit the result</b><br/>Checks the findings file and<br/>sends it to the proxy"]
+    start --> claude --> submit
+    claude <-- shell commands --> container
   end
   proxy["<b>Krelbot proxy</b><br/>Verifies the run<br/>Holds credentials<br/>Caps usage<br/>Limits approvals"]
   start -- OIDC token --> proxy
-  container -- model calls --> proxy
+  claude -- model calls --> proxy
   submit -- findings --> proxy
   proxy --> anthropic["<b>Anthropic</b><br/>runs model"]
   proxy --> github["<b>GitHub</b><br/>shows review"]
@@ -52,7 +55,7 @@ flowchart LR
 
 *Only the proxy holds long-lived credentials. The path of one review, from runner to posted result.*
 
-Everything inside the dev container is treated as untrusted, because the PR’s own code runs there. The runner steps before and after it handle identity and posting.
+Everything inside the dev container is treated as untrusted, because the PR’s own code runs there. The parts outside it handle identity, the review and posting. A dev container that gets control of the runner can reach those too; see [the accepted risk](#the-accepted-risk).
 
 ## Trigger and GitHub identity
 
@@ -97,14 +100,17 @@ Make the app private, so it can only be installed on the owner’s account. [Mil
 
 ## Review workflow
 
-The reusable workflow is one job. Steps on the runner handle identity and posting; only the review itself runs in the dev container.
+The reusable workflow is one job on a GitHub-hosted runner.
 
 1. **Start a session.** Request an OIDC token and exchange it at the proxy for a session token tied to this repository, PR and commit.
-2. **Check out** the commit the proxy returned, with full history, without leaving the GitHub token in the git config.
+2. **Check out** the commit the proxy returned twice, with full history, without leaving the GitHub token in the git config. One checkout is for the reviewer to read, the other for the dev container to change.
 3. **Gather context** on the runner: PR description, diff, existing review threads, and the base branch’s `CLAUDE.md`.
-4. **Start the dev container** with the `devcontainer` CLI. Its `--additional-features` option adds Claude Code without changing the project’s config.
-5. **Run Claude Code** in the container, with `ANTHROPIC_BASE_URL` set to the proxy and `CLAUDE_CODE_OAUTH_TOKEN` set to the session token (NOT a real claude code oauth token).
-6. **Submit** the findings to the proxy from the runner, using a new OIDC token. The proxy posts the review.
+4. **Start the dev container** from the PR’s own config, with the `devcontainer` CLI, and run its setup commands. The CLI gets a clean environment, because a config can copy the runner’s variables into the container, including those for requesting identity tokens.
+5. **Install Claude Code and check how it behaves.** The review starts only if the check passes.
+6. **Run Claude Code** on the runner, as a user with no privileges, with `ANTHROPIC_BASE_URL` set to the proxy and `CLAUDE_CODE_OAUTH_TOKEN` set to the session token (NOT a real claude code oauth token).
+7. **Submit** the findings to the proxy, using a new OIDC token. The proxy posts the review. If an earlier step failed, it posts a comment saying so.
+
+The scripts and prompts come from this repository, at the workflow’s own commit, never from the PR. The proxy trusts whatever workflow the `v1` tag points to, so a ruleset lets only the owner move that tag.
 
 A newer request for the same PR cancels the older run.
 
@@ -116,21 +122,25 @@ Claude Code runs non-interactively and returns JSON that matches a fixed schema.
 - `--setting-sources user` skips the project’s settings files.
 - `--json-schema` fixes the output format, and `--max-budget-usd` stops a runaway review.
 
+**Shell commands run in the dev container.** `CLAUDE_CODE_SHELL_PREFIX` passes each one to a wrapper script, which sends it there. That setting is meant for logging, so nothing depends on it alone: Claude Code’s user has no `sudo`, Docker access or identity token, and its file tools can read only the checkout. [Milestone 4](milestone-4.md#claude-code-on-the-runner) has the details.
+
+**Claude Code’s version is not pinned.** It changes too often for that. Each run installs the newest release with `apt`, from [Anthropic’s signed repository](https://code.claude.com/docs/en/setup#install-with-linux-package-managers), and first checks that it still behaves as krelbot needs, using a stand-in for Anthropic and no model calls. If not, there is no review, and krelbot posts a comment that names the version and the failed check. The owner can then set an older version in the workflow and move the `v1` tag to that commit. After that, request `krelbot` again; GitHub’s button to re-run a job would use the old workflow.
+
 ### Permission checks
 
 The reviewer runs with Claude Code’s permission checks turned off (`--permission-mode bypassPermissions`). With them on and all shell commands allowed, Claude Code still refused some harmless test commands in milestone 2, and the review approved a change it had only read. Nobody is there to approve a command, so each refusal weakens the review.
 
-The checks would add little protection here. The PR’s own code already runs in the dev container with the same access, whatever the reviewer is allowed to do. Safety comes from what surrounds the reviewer:
+The checks would add little protection here. The PR’s own code already runs in the dev container, whatever the reviewer is allowed to do. Safety comes from what surrounds the reviewer:
 
-- The container holds no credentials except the session token, which allows only model calls, for one run.
+- Its shell commands run in the container, which holds no credentials.
+- It runs as a user with no privileges, whose only credential is the session token. That token allows only model calls, for one run.
+- It gets only the shell and file-reading tools, and those can read only the checkout.
 - The runner is discarded after the job.
-- The reviewer gets only the shell and file-reading tools.
 - The proxy, not the reviewer, decides what is posted to GitHub.
 
-This has three consequences:
+This has two consequences:
 
-- **Never run a review where there is something to protect.** That includes self-hosted runners and a developer’s own machine. The evaluation in `review/` is an exception, and covers only test cases we wrote ourselves.
-- **The container must run as a non-root user.** [Claude Code refuses this mode as root](https://code.claude.com/docs/en/permission-modes). The workflow stops with a clear message if the dev container’s user is root.
+- **Never run a review where there is something to protect.** A dev container config can take over the machine it runs on. That rules out self-hosted runners and a developer’s own machine. The evaluation in `review/` is an exception, and covers only test cases we wrote ourselves.
 - **The container has internet access**, so a malicious PR could send a private repository’s code elsewhere. Its author can already read that code, but a prompt injection hidden in a dependency could do the same. Limiting the container’s network access would close this, and is left for later.
 
 ### Making the review adversarial
@@ -141,12 +151,24 @@ This has three consequences:
 
 | Result | What krelbot posts |
 | --- | --- |
-| No blocking findings | Approval, with a short summary of what was checked |
+| No blocking findings, and the PR targets the default branch | Approval, with a short summary of what was checked |
+| No blocking findings, and it targets another branch | A comment with the same summary, which says that it is not an approval |
 | One or more blocking findings | Formal request for changes, with a comment on each affected line |
 | Review failed or hit a usage limit | A comment saying so, never a verdict |
 | New commits arrived during the review, or the PR’s target branch changed | Comments marked with the reviewed commit, never a verdict. If a push arrives in the instant before an approval, krelbot tries to withdraw it with a request for changes. Where the [`krelbot/review` check](#tying-an-approval-to-a-commit) is not required, auto-merge can act first, so leave it off there |
 
 Style nits are left out. A finding that does not map to a line in the diff goes in the review summary, because GitHub can reject the whole review over one bad line reference. The runner works out which lines those are. If GitHub still rejects the review, the proxy puts every finding in the summary.
+
+### Which pull requests can be approved
+
+Krelbot reviews a PR whatever branch it targets, so stacked PRs get reviews too. It approves only those that target the default branch. Otherwise, changes that krelbot has not reviewed could reach `main` by accident:
+
+1. PR B is stacked on branch A, and krelbot starts to review B’s own changes.
+2. Meanwhile, someone amends A and force-pushes it. B still contains A’s old commit, which now counts as one of B’s changes.
+3. Krelbot approves B. The proxy sees the same latest commit and the same target name as before.
+4. B is moved to `main`. Its diff is the same as when it was approved, so GitHub has no reason to dismiss the approval.
+
+This cannot happen when the target is the default branch, as long as nobody can force-push to it, so each repository’s ruleset must block that. The cost is one more review for each stacked PR, once it targets the default branch. It would often be needed anyway, because GitHub dismisses an approval when the diff changes.
 
 ### Tying an approval to a commit
 
@@ -158,16 +180,17 @@ A check does not have this problem: it belongs to one commit, and a [required ch
 - It has to be a check, not a commit status. In [a test on a sandbox repository](https://github.com/krelinga/krelbot-sandbox/pull/2), GitHub credited checks posted on behalf of `krelbot` to the app, and the rule accepted them. It did not accept statuses posted the same way. The owner’s `gh` login could neither create nor change the app’s check. The same test showed why the check is needed: with dismissal of stale approvals turned off, an approval still counted after later pushes.
 - **The rule trusts the app, not only `krelbot`.** The app’s client ID is public, so while device flow is turned on, another collaborator can probably log in through the app and post a passing check as themselves. Turn device flow off whenever `krelbot` is not logging in; refreshing its tokens still works. With it off, a login needs a client secret, and the app has none.
 - Require the check as well as an approval, not instead of one. A check belongs to a commit, so two PRs with the same head commit share it.
-- A check does not change when the PR’s target branch does, so the proxy still checks for that itself.
+- A check does not change when the PR’s target branch does, so the proxy still checks for that itself. A stacked PR without blocking findings gets no check.
 - Once the check works in real reviews and every repository requires it, [remove the code that withdraws approvals](https://github.com/krelinga/krelbot/issues/8).
 
 ### Working with author agents
 
 Authors will eventually be agents too, so GitHub’s own review states carry the conversation:
 
-- **Changes requested** means the author has work to do. Where approvals are required, it blocks merging until `krelbot` approves or someone dismisses the review.
+- **Changes requested** means the author has work to do. Where approvals are required, it blocks merging until `krelbot` approves or someone dismisses the review. A comment does not clear it, so a stacked PR keeps it even after a review finds nothing blocking.
 - **Re-requesting `krelbot`** means the author is ready for another look. A push alone does not start a review, and neither does GitHub’s button to re-run a check.
 - **Approved** means krelbot has no blocking findings on that commit.
+- **A comment that says it is not an approval** means the same for a stacked PR. The author has nothing to fix, and re-requests `krelbot` once the PR targets the default branch.
 - **Approved but still blocked** has two common causes. If `krelbot/review` has not passed on the latest commit, re-requesting `krelbot` is the fix. If it has, the PR touches files with a code owner, such as `.github/` or `.devcontainer/`. Re-requesting will not help then, so the author agent stops and asks a human to review.
 
 Each inline comment states the problem, a concrete failure scenario and what would resolve it, so an agent can act on it without more context. On a re-review, krelbot checks its earlier findings first. Author agents need an account other than `krelbot`, because GitHub does not let authors approve their own PRs.
@@ -199,7 +222,7 @@ The repository, PR number and run come from the [token’s signed claims](https:
 
 The proxy must [pass `anthropic-version` and `anthropic-beta` through unchanged and stream without buffering](https://code.claude.com/docs/en/llm-gateway-protocol). It also counts requests per session. It does not restrict which models can be used: that would mean parsing every request, which risks the CPU limit, and the expected model is already among the most expensive. The cap limits the number of requests but not their size, so a stolen session token could still use a large share of the allowance. Keep extra usage turned off for the account, so that this cannot cost money.
 
-**Credential.** The proxy holds a [one-year token from `claude setup-token`](https://code.claude.com/docs/en/authentication), which Anthropic provides for CI and scripts. The container passes its session token as `CLAUDE_CODE_OAUTH_TOKEN`, so the unmodified Claude Code client sends the headers a subscription login needs. The proxy replaces only the `Authorization` header. [Milestone 2](milestone-2.md) confirmed that this works.
+**Credential.** The proxy holds a [one-year token from `claude setup-token`](https://code.claude.com/docs/en/authentication), which Anthropic provides for CI and scripts. The job passes its session token as `CLAUDE_CODE_OAUTH_TOKEN`, so the unmodified Claude Code client sends the headers a subscription login needs. The proxy replaces only the `Authorization` header. [Milestone 2](milestone-2.md) confirmed that this works.
 
 **Usage limits.** Reviews draw on the same allowance as the owner’s interactive Claude Code use. When the limit is reached, krelbot comments that the review could not run, and the author can re-request later.
 
@@ -222,17 +245,29 @@ Logs record the repository, PR, run and request count, but not prompts or code.
 
 **A krelbot approval does not mean a change is free of bugs.** In milestone 2, the same review caught a serious bug in two runs and missed it in two others. Running several independent first passes would probably help, and is left for later.
 
-**A krelbot approval is not a defense against a malicious collaborator.** The PR’s code runs next to the reviewer, so someone with push access could forge a clean result. Repositories that need that protection should also require a human approval.
+**A krelbot approval is not a defense against a malicious collaborator.** Someone with push access could mislead the reviewer, make tests appear to pass, or forge the whole review as described below.
+
+### The accepted risk
+
+A PR can take over the runner through its dev container: with a privileged container, which Docker-in-Docker needs, or with a changed config, which can run commands on the runner itself. It could then fake its own review, including the approval and the check. It could also use the session token until that runs out, and request identity tokens for other services that trust the repository. It cannot get the owner’s Claude token or `krelbot`’s GitHub login, and it cannot review other PRs.
+
+This is accepted, because only accounts that can push to a repository can open PRs that krelbot reviews. Today, those are the owner and the owner’s agents. **Reconsider it before adding other collaborators.** Splitting the workflow into jobs would not help, because the job that runs the review still writes the findings. [Milestone 4](milestone-4.md#why-not-split-the-jobs) compares the options.
+
+Where a faked approval would do real harm, make the owner the code owner of every file. Requiring one human approval is not enough, because the faked one counts. This works only once author agents have [their own account](https://github.com/krelinga/krelbot/issues/12): until then they use the owner’s login, which can bypass the review, and the owner cannot approve PRs opened from the owner’s own account.
+
+### Risks and mitigations
 
 | Risk | Mitigation |
 | --- | --- |
 | PR text or code tells the reviewer to approve | Project config is not loaded, PR content is labeled as untrusted in the prompt, and fixed rules set the verdict |
-| PR code steals the session token | The token only allows model calls, for one run, up to the request cap |
-| PR text or code tells the reviewer to run harmful commands | Permission checks are off, so the container is the boundary: it holds no credentials but the session token, and is discarded after the job |
-| PR changes the dev container to break out onto the runner | GitHub-hosted runners are discarded after each job; self-hosted runners are not supported |
-| PR weakens the review setup itself | A `CODEOWNERS` file makes the owner the code owner of `.github/` and `.devcontainer/`, and a branch rule requires code owner review, so a krelbot approval alone cannot merge these changes; krelbot itself treats them like any other files |
+| PR code steals the session token | The token is not in the container. Code that takes over the runner can get it, but it only allows model calls, for one run, up to the request cap |
+| PR text or code tells the reviewer to run harmful commands | Permission checks are off, so the container is the boundary: it holds no credentials, and is discarded after the job |
+| PR code takes over the runner through the dev container | [Accepted](#the-accepted-risk). GitHub-hosted runners are discarded after each job; self-hosted runners are not supported |
+| PR weakens the review setup itself | A `CODEOWNERS` file makes the owner the code owner of `.github/` and every file that sets up the container, and a branch rule requires code owner review, so a krelbot approval alone cannot merge these changes; krelbot itself treats them like any other files. It does not stop an agent that uses the owner’s login |
+| A new Claude Code release changes behavior that krelbot relies on | A check before each review stops the review and says why |
+| Someone moves the `v1` tag to another workflow | A ruleset lets only the owner move it |
 | A stranger calls the public workflow to use the subscription | The proxy refuses any repository outside the owner’s account |
-| An approval outlives the code it covered | Repositories require the `krelbot/review` check, which belongs to one commit, and turn on dismissal of stale approvals |
+| An approval outlives the code it covered | Krelbot approves only PRs that target the default branch. Repositories require the `krelbot/review` check, which belongs to one commit, turn on dismissal of stale approvals, and block force pushes to the default branch |
 | The proxy is compromised | The app can read code, write to PRs and post checks, which could satisfy required checks that accept any source, but it cannot push code; all credentials can be revoked in one place |
 
 ## Build plan
@@ -242,14 +277,14 @@ The riskiest assumptions come first, and each milestone ends with something that
 1. **Prove the GitHub identity (done).** Create the app, authorize it as `krelbot`, and post both verdicts by script. Done when a request for changes blocks a test PR, and a later approval unblocks it and satisfies a branch rule requiring one approval.
 2. **Prove the review locally (done, [with limits](milestone-2.md)).** Run Claude Code in a dev container against saved PRs, some with known bugs, through a minimal Worker that swaps the token. Done when a full review streams through the Worker, the output is valid JSON, and the known bugs are found without excessive false alarms.
 3. **Build the proxy ([done](milestone-3.md)).** Extend the Worker with sessions, identity checks, review posting and [a check](#tying-an-approval-to-a-commit), and deploy it to Cloudflare. Done when a full review through the deployed Worker stays within the plan’s CPU limit, and requests with a wrong workflow, owner, PR or expired token are all refused in tests.
-4. **Connect the workflow.** Use this repository as the first one reviewed. Done when requesting `krelbot` here produces a real review. Decide what to do when a dev container’s setup changes tracked files, because `review.sh` refuses to start then. Keep measuring the proxy’s CPU time. Also decide how to [split the workflow into jobs](https://github.com/krelinga/krelbot/issues/9): a PR’s dev container config can [run commands on the runner itself](https://containers.dev/implementors/json_reference/), so a single job would let the PR’s code request identity tokens and post its own review.
+4. **Connect the workflow ([plan](milestone-4.md)).** Use this repository as the first one reviewed. Done when requesting `krelbot` here produces a real review, with builds and tests run in the dev container. Keep measuring the proxy’s CPU time.
 5. **Add a second repository** and write the setup guide. Done when setup needs only the three documented steps.
 
 ## Follow-ups
 
 Krelbot is only safe on a repository whose settings are right, so setup should be automated and then checked.
 
-- **Automate repository setup.** A script the owner runs applies the same settings to every repository: app access, `krelbot` as a collaborator, the workflow file, a `CODEOWNERS` file, and a branch ruleset that requires code owner review and the `krelbot/review` check from krelbot’s app, and dismisses stale approvals. It should be safe to re-run, so it can also repair settings that have drifted. It runs with the owner’s credentials, so the app never needs admin access.
+- **Automate repository setup.** A script the owner runs applies the same settings to every repository: app access, `krelbot` as a collaborator, the workflow file, a `CODEOWNERS` file, and a branch ruleset that requires code owner review and the `krelbot/review` check from krelbot’s app, dismisses stale approvals, and blocks force pushes. It should be safe to re-run, so it can also repair settings that have drifted. It runs with the owner’s credentials, so the app never needs admin access.
 - **Check the setup before each review.** Before issuing a session, the proxy confirms the base branch has the required rules and `CODEOWNERS` entries. If anything is missing, it refuses to start and says what to fix. The script and the proxy should share one list of required settings, so they cannot disagree.
 
 ## Open questions

@@ -7,3 +7,4 @@ The first bot reviews pull requests with Claude Code. It is in development:
 - [Milestone 1: prove the GitHub identity](docs/milestone-1.md)
 - [Milestone 2: prove the review](docs/milestone-2.md)
 - [Milestone 3: build the proxy](docs/milestone-3.md)
+- [Milestone 4: connect the workflow](docs/milestone-4.md) (in progress)

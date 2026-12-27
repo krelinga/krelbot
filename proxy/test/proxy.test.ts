@@ -79,7 +79,7 @@ test("refuses pull requests that krelbot should not review", async (t) => {
   for (const [name, changes, reason] of [
     ["closed", { state: "closed" }, /not open/],
     ["from a fork", { head: { sha: "c0ffee", repo: { id: 43 } } }, /forks/],
-    ["in another repository", { base: { ...original.base, repo: { id: 43 } } }, /forks/],
+    ["in another repository", { base: { ...original.base, repo: { ...original.base.repo, id: 43 } } }, /forks/],
     ["from a deleted fork", { head: { sha: "c0ffee", repo: null } }, /forks/],
     ["not requested", { requested_reviewers: [{ login: "someone" }] }, /requested/],
   ] as const) {
@@ -313,6 +313,55 @@ test("gives no verdict if the pull request changed during the review", async (t)
     assert.equal(second.commit_id, undefined);
   }
   assert.equal(world.checks.length, 0);
+});
+
+test("approves only pull requests that target the default branch", async (t) => {
+  const world = await createWorld(t);
+  const { base } = world.pull;
+  // The default branch is not always called main.
+  for (const [index, [ref, default_branch]] of [["feature", "main"], ["main", "trunk"]].entries()) {
+    world.pull.base = { ...base, ref, repo: { ...base.repo, default_branch } };
+    for (const findings of [[], [finding({ blocking: false })]]) {
+      const claims = { run_id: `${index}${findings.length}` };
+      await world.start(claims);
+      const response = await world.post("/v1/gh/reviews", identity(claims), { ...clean, findings });
+      assert.deepEqual(await response.json(), { event: "COMMENT" });
+      const review = world.reviews().at(-1);
+      assert.equal(review.event, "COMMENT");
+      assert.equal(review.commit_id, "c0ffee");
+      assert.equal(review.comments.length, findings.length);
+      for (const text of ["no blocking problems", "not an approval", `\`${default_branch}\``, "Everything"]) assert.ok(review.body.includes(text), text);
+      assert.ok(!review.body.includes("changed during the review"));
+    }
+  }
+  assert.equal(world.checkCalls().length, 0);
+
+  world.pull.base = { ...base, ref: "trunk", repo: { ...base.repo, default_branch: "trunk" } };
+  await world.start();
+  assert.deepEqual(await (await world.post("/v1/gh/reviews", identity(), clean)).json(), { event: "APPROVE" });
+  assert.equal(world.states().at(-1), "success");
+});
+
+test("requests changes whatever branch a pull request targets", async (t) => {
+  const world = await createWorld(t);
+  world.pull.base.ref = "feature";
+  await world.start();
+  const response = await world.post("/v1/gh/reviews", identity(), { ...clean, findings: [finding()] });
+  assert.deepEqual(await response.json(), { event: "REQUEST_CHANGES" });
+  assert.ok(!world.reviews()[0].body.includes("not an approval"));
+  assert.deepEqual(world.states(), ["failure"]);
+});
+
+test("does not approve a pull request that moved to the default branch during the review", async (t) => {
+  const world = await createWorld(t);
+  world.pull.base.ref = "feature";
+  await world.start();
+  world.pull.base.ref = "main";
+  await world.post("/v1/gh/reviews", identity(), clean);
+  const [review] = world.reviews();
+  assert.equal(review.event, "COMMENT");
+  assert.ok(review.body.includes("changed during the review") && !review.body.includes("not an approval"));
+  assert.equal(world.checkCalls().length, 0);
 });
 
 test("reports a failed review without a verdict", async (t) => {
