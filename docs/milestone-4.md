@@ -49,7 +49,10 @@ It cannot get the owner's Claude token or `krelbot`'s GitHub login, which never 
 
 This is accepted because only accounts that can push to the repository can open pull requests that krelbot reviews. Today, those are the owner and the owner's agents. **Reconsider it before adding other collaborators.** The likelier dangers are a mistake or a bad dependency, and a bad dependency would have to target krelbot to fake a review.
 
-**Changes to the dev container config need the owner's review,** through `CODEOWNERS`. So a pull request that uses its config to fake an approval still cannot merge without the owner. If `initializeCommand` runs a script stored elsewhere, that script needs a code owner too. This does not help where the container is already privileged, because code there needs no config change.
+**Code owner review limits what a pull request gains by changing its config.** If the owner has to review every file that sets up the container, a pull request that uses one to fake an approval still cannot merge without the owner. Those files are the config, its Dockerfile and Compose files, wherever they are, and any script that `initializeCommand` runs. There are two limits:
+
+- It does not stop an agent that uses the owner's login, which can bypass the review. So it starts to protect a repository only once author agents have their own account.
+- It does not help where the container is already privileged, because code there needs no config change.
 
 **Where a faked approval would do real harm, make the owner the code owner of every file.** Requiring one approval is not enough, because the faked one counts. This works only once author agents have their own account, since the owner cannot approve pull requests opened from the owner's account.
 
@@ -118,8 +121,8 @@ So the design's rule stays: a krelbot approval is not a defense against a malici
 A repository adds one short file that calls `krelinga/krelbot/.github/workflows/review.yml@v1` when `krelbot` is requested. That workflow, on a GitHub-hosted runner:
 
 1. Starts a session with the proxy, which returns the commit and base to review.
-2. Checks out that commit twice.
-3. Builds and starts the dev container, and runs its setup commands, without giving it any tokens.
+2. Checks out that commit twice, without leaving the `GITHUB_TOKEN` in the git config.
+3. Builds and starts the dev container, and runs its setup commands. The `devcontainer` CLI gets a clean environment, because a config can copy the runner's variables into the container, including those for requesting identity tokens.
 4. Runs `review.sh`.
 5. Posts the review. If an earlier step failed, it posts a comment saying so instead, whenever the proxy gave it a session.
 
@@ -134,7 +137,7 @@ This repository has no rulesets, and `krelbot` is not a collaborator yet. It nee
 - `krelbot` as a collaborator, and the app installed here (by the owner)
 - A ruleset on `main` that requires one approval and the `krelbot/review` check from the app, and that dismisses stale approvals. Nobody can bypass it. If krelbot breaks and its fix cannot be merged, the owner turns this ruleset off, merges the fix, and turns it back on right away. Every pull request to `main` is unprotected in between.
 - A second ruleset on `main` that requires code owner review
-- A `CODEOWNERS` file that makes the owner responsible for `.github/`, `.devcontainer/`, `.devcontainer.json` and `CODEOWNERS` itself
+- A `CODEOWNERS` file that makes the owner responsible for `.github/`, `.devcontainer/`, `.devcontainer.json` and `CODEOWNERS` itself. This repository has no other files that set up its container.
 - A ruleset that protects the `v1` tag
 
 **One catch:** pull requests here are opened from the owner's account, and GitHub does not let authors approve their own. A change to `.github/` would then probably never get its code owner review. So the owner may bypass the second ruleset, on pull requests only. It is separate because a bypass covers everything in a ruleset.
@@ -153,7 +156,7 @@ Each step is its own pull request.
 **Done when**, in addition to the goal above:
 
 - `krelbot` finds a planted bug that shows up only by running code in the container.
-- A pull request in an ordinary container, whose code searches it for the session token and tries to change the findings, finds and changes nothing.
+- A pull request in an ordinary container, whose code searches it for the session token and tries to change the findings, finds and changes nothing. Neither does one whose config tries to copy the identity token variables into the container.
 - The proxy refuses a pull request that targets another branch.
 - A pull request that changes the dev container is reviewed in the new one.
 - A repository that uses the `docker-in-docker` feature gets a normal review, in which `krelbot` builds and runs a container.
@@ -164,7 +167,8 @@ Each step is its own pull request.
 ## Still to be proven
 
 - The wrapper works with a real container, including one started by Docker Compose, and including time limits, large output and tools that the container's shell setup provides.
-- Reviews are as good with two checkouts as with one.
+- The runner's checkout can use the container's path, which the pull request's config chooses. The workflow has to stop with a clear message if that path is unsafe or already exists on the runner.
+- Reviews are as good with two checkouts as with one. If they are not, the second checkout is the first thing to drop. The diff and `CLAUDE.md` would then be read before the container starts, and setup that changes tracked files would be a problem again.
 - Claude Code works as a user with no privileges, can use git in a checkout it does not own, and can still read its own saved output when other reads are blocked.
 - GitHub's identity token names the workflow as `...review.yml@refs/tags/v1`, which is what the proxy expects.
 - What GitHub does when the only code owner opens the pull request.
