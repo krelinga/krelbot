@@ -1,0 +1,77 @@
+# Reviews a pull request as krelbot. Other repositories call this when krelbot is
+# requested; see "Trigger" in docs/design.md. The plan and reasons are in
+# docs/milestone-4.md.
+#
+# The dev container can take over this runner, if the pull request's config lets it. So
+# there must be nothing here to protect: no secrets, and no permission to change
+# anything. The identity token is good for one session and one review with the proxy.
+name: Krelbot review
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  review:
+    # Ubuntu 26.04 has another version of sudo, which this has not been tested with.
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    # A newer request for the same pull request replaces this one.
+    concurrency:
+      group: krelbot-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    # The steps' own limits are what counts. Those between the start of the session and
+    # the end of the review add up to its 60 minutes.
+    timeout-minutes: 75
+    env:
+      PROXY: https://krelbot-proxy.krelinga.workers.dev
+      # If a new release fails the check below, set the last good version here (such as
+      # 2.1.358) and move the v1 tag to that commit. Then request krelbot again; the
+      # button to re-run a job would use the old workflow. Empty means the newest.
+      CLAUDE_CODE_VERSION: ""
+      DEVCONTAINER_CLI_VERSION: 0.93.0
+    steps:
+      # Everything that runs here comes from this workflow's own commit, never from the
+      # pull request, even when that is a pull request in krelbot's repository.
+      - name: Check out krelbot
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: krelbot
+          persist-credentials: false
+      - name: Start a session
+        id: session
+        timeout-minutes: 2
+        run: krelbot/workflow/start-session.sh
+      - name: Check out the pull request
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.session.outputs.commit }}
+          path: pull-request
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Claude Code
+        timeout-minutes: 3
+        run: krelbot/workflow/install-claude.sh
+      - name: Start the dev container
+        timeout-minutes: 15
+        run: krelbot/workflow/start-container.sh pull-request "${GITHUB_REPOSITORY#*/}"
+      - name: Check how Claude Code behaves
+        timeout-minutes: 3
+        run: krelbot/workflow/check-claude.sh
+      - name: Review
+        timeout-minutes: 32
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          DESCRIPTION: ${{ github.event.pull_request.body }}
+          # For each of the two passes.
+          KRELBOT_TIMEOUT: 15m
+        run: krelbot/workflow/review.sh
+      - name: Post the review, or say why there is none
+        if: ${{ !cancelled() && steps.session.outcome == 'success' }}
+        timeout-minutes: 3
+        run: krelbot/workflow/post-review.sh

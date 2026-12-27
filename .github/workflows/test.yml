@@ -1,0 +1,35 @@
+# Runs every test that needs no credentials and no model calls.
+name: Test
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: review/test.sh
+      - run: npm ci && npx tsc && npm test
+        working-directory: proxy
+
+  container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [user, root, compose, docker, no-config, no-bash, broken-setup, taken-folder, odd-folder]
+    env:
+      CLAUDE_CODE_VERSION: ""
+      DEVCONTAINER_CLI_VERSION: 0.93.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: workflow/test.sh ${{ matrix.case }}

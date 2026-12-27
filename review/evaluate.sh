@@ -45,16 +45,16 @@ prepare() {
   fi
 }
 
-# container REPO COPY WRAPPER : write a WRAPPER that runs commands in COPY and makes
-# it look as if they ran in REPO, by swapping the two paths. As in a container, they
-# cannot find the files that review.sh keeps next to Claude Code's configuration.
+# container REPO COPY WRAPPER TEMP : write a WRAPPER that runs commands in COPY and
+# makes it look as if they ran in REPO, by swapping the two paths. As in a container,
+# they cannot find the temporary files of review.sh and Claude Code, which are in TEMP.
 container() {
   cp -R "$1" "$2"
   cat >"$3" <<WRAPPER
 #!/usr/bin/env bash
 set -o pipefail
 cd "$2"
-command=\${1//"\$(dirname "\$CLAUDE_CONFIG_DIR")"//not-in-the-container}
+command=\${1//"$4"//not-in-the-container}
 env -i PATH="\$PATH" HOME="$work/home" LANG=C.UTF-8 bash -c "\${command//"$1"/"$2"}" 2>&1 | sed "s|$2|$1|g"
 WRAPPER
   chmod +x "$3"
@@ -68,9 +68,10 @@ fi
 # throwaway home, and none of this shell's credentials. This is not a sandbox: only
 # add cases you would be willing to run yourself.
 review() {
-  local first_pass=$dir/first-pass.json
+  local first_pass=$dir/first-pass.json temp=$1
+  shift
   mkdir -p "$work/home"
-  env -i PATH="$PATH" HOME="$work/home" LANG=C.UTF-8 \
+  env -i PATH="$PATH" HOME="$work/home" LANG=C.UTF-8 TMPDIR="$temp" \
     ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL-}" CLAUDE_CODE_OAUTH_TOKEN="${CLAUDE_CODE_OAUTH_TOKEN-}" \
     ${KRELBOT_MODEL:+KRELBOT_MODEL="$KRELBOT_MODEL"} \
     KRELBOT_FIRST_PASS="$([[ ! -e $first_pass ]] || echo "$first_pass")" "$here/review.sh" "$@"
@@ -84,12 +85,12 @@ for name; do
   dir=$here/cases/$name out=$results/$name repo=$work/$number/repo note='' verdict=ERROR
   # The same case can be named more than once.
   [[ ! -e $out ]] || out+=-$number
-  mkdir -p "$out" "$work/$number"
+  mkdir -p "$out" "$work/$number/temp"
   prepare "$dir" "$repo"
-  container "$repo" "$work/$number/container" "$work/$number/shell"
+  container "$repo" "$work/$number/container" "$work/$number/shell" "$work/$number/temp"
   jq -r '"\(.title)\n\n\(.description)"' "$dir/case.json" >"$work/description"
   started=$SECONDS
-  if review "$repo" "$base" "$work/description" "$out" "$work/$number/shell" 2>"$out/log"; then
+  if review "$work/$number/temp" "$repo" "$base" "$work/description" "$out" "$work/$number/shell" 2>"$out/log"; then
     verdict=$(jq -r .event "$out/review.json")
     # A right verdict without the known bug is still a miss.
     if [[ $(jq -r .expect "$dir/case.json") == REQUEST_CHANGES ]] &&

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#
+# Usage: shell COMMAND
+#
+# Claude Code runs this in place of each shell command, as a user with no privileges.
+# It runs the command in the dev container instead.
+#
+# If Claude Code stops this script, for example when the command's time is up, the pipe
+# below closes, however the script ended. That stops the command in the container.
+exec {pipe}> >(exec sudo -n "$(dirname "$0")/run-in-container" "$1")
+wait $!

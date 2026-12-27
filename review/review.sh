@@ -12,7 +12,8 @@
 #
 # Needs ANTHROPIC_BASE_URL (the proxy) and CLAUDE_CODE_OAUTH_TOKEN (its session
 # token, not a real Claude token). KRELBOT_FIRST_PASS can name a file with a
-# ready-made answer for the first pass, to test the second.
+# ready-made answer for the first pass, to test the second. KRELBOT_CLAUDE_USER can
+# name another user to run Claude Code as.
 #
 # Claude Code allows every shell command except a few that it always checks. See
 # "Permission checks" in docs/design.md.
@@ -20,7 +21,7 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 readonly here
-readonly MODEL=${KRELBOT_MODEL:-claude-opus-5-6}
+. "$here/claude.sh"
 readonly TIMEOUT=${KRELBOT_TIMEOUT:-20m}
 readonly BUDGET=${KRELBOT_MAX_USD:-10}
 
@@ -47,6 +48,8 @@ git -C "$repo" diff --quiet --ignore-submodules=none "$base...$head" || status=$
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# Claude Code may run as another user, who has to read the diff.
+chmod 755 "$work"
 
 # The diff is made here, because the code under review could replace git where the
 # commands run. It must not be able to hide a change either: its .gitattributes could
@@ -54,34 +57,17 @@ trap 'rm -rf "$work"' EXIT
 # out submodules.
 mkdir "$work/change"
 readonly diff=$work/change/pull-request.diff
-git -C "$repo" --attr-source="$(git -C "$repo" hash-object -t tree /dev/null)" \
+git -C "$repo" -c core.quotePath=false --attr-source="$(git -C "$repo" hash-object -t tree /dev/null)" \
   diff --no-ext-diff --no-textconv --ignore-submodules=none "$base...$head" | LC_ALL=C awk -f "$here/number-diff.awk" >"$diff"
 
 # ask NAME SCHEMA_FILE <PROMPT : run one pass and write its answer to OUT_DIR/NAME.json.
-# Each pass gets new Claude configuration, never the repository's own.
 ask() {
   local name=$1 schema
   schema=$(jq -c . "$here/$2")
-  mkdir "$work/$name"
-  (
-    cd "$repo"
-    # These would take precedence over the session token.
-    unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
-    # The path would tell the second pass that it is being tested.
-    unset KRELBOT_FIRST_PASS
-    export CLAUDE_CONFIG_DIR=$work/$name CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
-    # Claude Code cannot follow a command's cd or manage its background processes,
-    # because both happen where the wrapper runs it.
-    export CLAUDE_CODE_SHELL_PREFIX=$wrapper CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1
-    export CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1
-    # --restricted keeps the file tools inside the checkout and the diff's directory.
-    # The setting that does the same also refuses most shell commands.
-    timeout "$TIMEOUT" claude -p --safe-mode --restricted --strict-mcp-config --add-dir "$work/change" \
-      --tools Bash,Read,Grep,Glob --allowedTools Bash,Read,Grep,Glob \
-      --permission-mode dontAsk --no-session-persistence \
-      --model "$MODEL" --max-budget-usd "$BUDGET" \
-      --output-format json --json-schema "$schema"
-  ) >"$out/$name.raw.json" || die "the $name pass failed: $(jq -r '.result? // "no output"' "$out/$name.raw.json" 2>/dev/null || true)"
+  # The path would tell the second pass that it is being tested.
+  (unset KRELBOT_FIRST_PASS && run_claude "$repo" "$work/change" "$wrapper" "$TIMEOUT" "$schema" \
+    --max-budget-usd "$BUDGET") >"$out/$name.raw.json" ||
+    die "the $name pass failed: $(jq -er '.result?' "$out/$name.raw.json" 2>/dev/null || echo 'it crashed or ran out of time')"
   jq -e 'select(.is_error | not) | .structured_output | select(. != null)' \
     "$out/$name.raw.json" >"$out/$name.json" ||
     die "the $name pass gave no usable answer: $(jq -r '.result? // "no output"' "$out/$name.raw.json")"
@@ -114,5 +100,13 @@ else
   } | ask refute verdicts.schema.json
 fi
 
+# GitHub accepts comments only on lines that the diff shows. Any other finding goes in
+# the summary, with its line in the text.
+LC_ALL=C awk '/^diff --git / { path = "" }
+  /^\+\+\+ b\// { path = substr($0, 7); sub(/\t$/, "", path) }
+  path != "" && /^ *[0-9]+ / { print $1 ":" path }' "$diff" >"$work/shown"
 jq -n --slurpfile found "$out/find.json" --slurpfile judged "$out/refute.json" \
-  '{found: $found[0], judged: $judged[0]}' | jq -f "$here/decide.jq" >"$out/review.json"
+  '{found: $found[0], judged: $judged[0]}' | jq -f "$here/decide.jq" |
+  jq --rawfile shown "$work/shown" '($shown | split("\n") | INDEX(.)) as $shown
+    | .findings[] |= if .line == null or $shown["\(.line):\(.path)"] then .
+        else .scenario = "Line \(.line): \(.scenario)" | .line = null end' >"$out/review.json"
