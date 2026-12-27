@@ -207,7 +207,7 @@ Logs record the repository, PR, run and request count, but not prompts or code.
 
 ## Security
 
-**A krelbot approval does not mean a change is free of bugs.** In milestone 2, the same review caught a serious bug in two runs and missed it in a third. Running several independent first passes would probably help, and is left for later.
+**A krelbot approval does not mean a change is free of bugs.** In milestone 2, the same review caught a serious bug in two runs and missed it in two others. Running several independent first passes would probably help, and is left for later.
 
 **A krelbot approval is not a defense against a malicious collaborator.** The PR’s code runs next to the reviewer, so someone with push access could forge a clean result. Repositories that need that protection should also require a human approval.
 
