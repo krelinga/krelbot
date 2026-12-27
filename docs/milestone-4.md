@@ -103,7 +103,7 @@ Claude Code has a setting, [`CLAUDE_CODE_SHELL_PREFIX`](https://code.claude.com/
 - That user cannot open the container's checkout on the runner. Otherwise, a program that the container leaves there could give it root access.
 - File tools may only read the checkout. A Claude Code setting, `permissions.blockReadsOutsideWorkingDirectories`, blocked other paths in a test even with permission checks off.
 
-**Claude Code's version is not pinned, but its behavior is checked before every review.** It changes too often for a pinned version to stay current. Each run downloads the `latest` release and runs it once with the real options, user and container, in a small test checkout. A local stand-in for Anthropic asks for a few fixed steps. The review goes ahead only if:
+**Claude Code's version is not pinned, but its behavior is checked before every review.** It changes too often for a pinned version to stay current. Each run installs the newest release and runs it once with the real options, user and container, in a small test checkout. A local stand-in for Anthropic asks for a few fixed steps. The review goes ahead only if:
 
 - A command runs in the container, not on the runner
 - Reading a file in the checkout works, and nothing outside it can be read or searched
@@ -115,11 +115,9 @@ Otherwise there is no review, and krelbot posts a comment that names the version
 
 In a trial without a container, a simpler version of this took less than a second, used no model calls, and noticed when the wrapper, the read limit and the hook protection were turned off.
 
-**The runner's normal user never runs the release.** It only downloads it and verifies its checksum. The program belongs to root, so that Claude's user cannot change it between the check and the review. The official install script is not used, because it runs the program as whoever installs it.
+**Claude Code is installed with `apt`, from [Anthropic's signed repository](https://code.claude.com/docs/en/setup#install-with-linux-package-managers),** on its `latest` channel. `apt` verifies the signature, and the program belongs to root, so Claude's user can run it but not change it. The same repository has the older versions, for going back to one.
 
-**The check cannot recognize a malicious release,** and with `latest` there is little time for others to notice one first. Such a release would hold the session token and write the findings. It could fake the review of every pull request that krelbot handles, and send private code elsewhere. That is the price of using `latest`; a pinned or older release would only make it less likely.
-
-The check also says nothing about how good the reviews are. Each review names the Claude Code version it used, so that a drop in quality can be traced.
+The check says nothing about how good the reviews are. Each review names the Claude Code version it used, so that a drop in quality can be traced.
 
 **If a release fails the check, reviews stop in every repository.** The way out is in one place: the owner sets an older version in krelbot's workflow and moves the `v1` tag to that commit. This works even while krelbot cannot approve the change, because the tag does not have to point to `main`. Once a newer release passes, the owner moves the tag back.
 
@@ -153,7 +151,7 @@ A repository adds one short file that calls `krelinga/krelbot/.github/workflows/
 1. Starts a session with the proxy, which returns the commit and base to review.
 2. Checks out that commit twice, without leaving the `GITHUB_TOKEN` in the git config.
 3. Builds and starts the dev container, and runs its setup commands. The `devcontainer` CLI gets a clean environment, because a config can copy the runner's variables into the container, including those for requesting identity tokens.
-4. Downloads Claude Code, checks how it behaves, and runs `review.sh`.
+4. Installs Claude Code, checks how it behaves, and runs `review.sh`.
 5. Posts the review. If an earlier step failed, it posts a comment saying so instead, whenever the proxy gave it a session.
 
 Each step gets its own time limit, which together must fit within the session's 60 minutes. A newer request for the same pull request cancels the older run.
