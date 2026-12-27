@@ -1,0 +1,143 @@
+// Runs the real Worker in Cloudflare's runtime, with stand-ins for GitHub and
+// Anthropic. Any request to another address fails.
+
+import { build } from "esbuild";
+import { convertV4MiniflareOptions, Miniflare, Response } from "miniflare";
+import { generateKeyPairSync, sign } from "node:crypto";
+import type { TestContext } from "node:test";
+
+const { outputFiles } = await build({
+  entryPoints: [new URL("../src/index.ts", import.meta.url).pathname],
+  bundle: true,
+  format: "esm",
+  external: ["cloudflare:workers"],
+  write: false,
+});
+
+const newKey = () => generateKeyPairSync("rsa", { modulusLength: 2048 });
+const githubKey = newKey();
+export const strangerKey = newKey();
+
+const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+const now = () => Math.floor(Date.now() / 1000);
+
+export const WORKFLOW = "krelinga/krelbot/.github/workflows/review.yml@refs/tags/v1";
+
+// An identity token like the ones GitHub Actions issues.
+export function identity(claims: Record<string, unknown> = {}, { key = githubKey, alg = "RS256", kid = "key-1" } = {}) {
+  const payload = {
+    iss: "https://token.actions.githubusercontent.com",
+    aud: "krelbot-proxy",
+    iat: now(),
+    nbf: now() - 300,
+    exp: now() + 300,
+    event_name: "pull_request",
+    job_workflow_ref: WORKFLOW,
+    ref: "refs/pull/7/merge",
+    repository: "krelinga/example",
+    repository_id: "42",
+    repository_owner_id: "301524",
+    run_id: "1000",
+    run_attempt: "1",
+    runner_environment: "github-hosted",
+    ...claims,
+  };
+  const signed = `${encode({ alg, typ: "JWT", kid })}.${encode(payload)}`;
+  return `${signed}.${alg === "none" ? "" : sign("sha256", Buffer.from(signed), key.privateKey).toString("base64url")}`;
+}
+
+export interface Call {
+  method: string;
+  url: string;
+  headers: Headers;
+  body: string;
+}
+
+export async function createWorld(t: TestContext, settings: Record<string, unknown> = {}) {
+  const world = {
+    pull: {
+      state: "open",
+      head: { sha: "c0ffee", repo: { id: 42 } as { id: number } | null },
+      base: { ref: "main", sha: "ba5e", repo: { id: 42 } },
+      requested_reviewers: [{ login: "someone" }, { login: "krelbot" }],
+    },
+    calls: [] as Call[],
+    // GitHub accepts only the newest tokens, and each refresh replaces them.
+    refreshToken: "refresh-0",
+    accessToken: "none yet",
+    accessLifetime: 28800,
+    refreshes: 0,
+    reviewStatuses: [] as number[],
+    anthropic: async (_: Call) => new Response("reply"),
+    to: (part: string) => world.calls.filter(({ url }) => url.includes(part)),
+    reviews: () => world.to("/reviews").map(({ body }) => JSON.parse(body)),
+    post: (path: string, token?: string, body: unknown = {}) =>
+      runtime.dispatchFetch(`https://proxy.test${path}`, {
+        method: "POST",
+        headers: token === undefined ? {} : { authorization: `Bearer ${token}` },
+        body: typeof body === "string" ? body : JSON.stringify(body),
+      }),
+    start: async (claims = {}) => (await (await world.post("/v1/sessions", identity(claims))).json()) as Record<string, string>,
+    setSettings: (changes: Record<string, unknown>) => runtime.setOptions(options({ ...settings, ...changes })),
+    runtime: undefined as unknown as Miniflare,
+  };
+
+  async function outside(request: Request): Promise<Response> {
+    const call = { method: request.method, url: request.url, headers: request.headers, body: await request.text() };
+    world.calls.push(call);
+    const url = new URL(request.url);
+    switch (url.origin) {
+      case "https://token.actions.githubusercontent.com":
+        return Response.json({ keys: [{ ...githubKey.publicKey.export({ format: "jwk" }), kid: "key-1", alg: "RS256", use: "sig" }] });
+      case "https://github.com": {
+        const form = new URLSearchParams(call.body);
+        if (form.get("refresh_token") !== world.refreshToken) return Response.json({ error: "bad_refresh_token" });
+        // Leaves time for a second refresh to start, if anything would start one.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        world.refreshes++;
+        world.refreshToken = `refresh-${world.refreshes}`;
+        world.accessToken = `access-${world.refreshes}`;
+        return Response.json({ access_token: world.accessToken, refresh_token: world.refreshToken, expires_in: world.accessLifetime });
+      }
+      case "https://api.github.com":
+        if (call.headers.get("authorization") !== `Bearer ${world.accessToken}`) return new Response("{}", { status: 401 });
+        if (!call.headers.get("user-agent")) return new Response("{}", { status: 403 });
+        if (call.method === "GET" && url.pathname === "/repos/krelinga/example/pulls/7") return Response.json(world.pull);
+        if (call.method === "POST" && url.pathname === "/repos/krelinga/example/pulls/7/reviews") {
+          return Response.json({ html_url: "https://github.com/review" }, { status: world.reviewStatuses.shift() ?? 200 });
+        }
+        return new Response("{}", { status: 404 });
+      case "https://api.anthropic.com":
+        return world.anthropic(call);
+    }
+    return new Response(`unexpected request to ${request.url}`, { status: 599 });
+  }
+
+  const options = (changes: Record<string, unknown>) =>
+    convertV4MiniflareOptions({
+      modules: true,
+      script: outputFiles[0].text,
+      compatibilityDate: "2026-12-01",
+      bindings: {
+        CLAUDE_OAUTH_TOKEN: "real-claude-token",
+        GITHUB_REFRESH_TOKEN: "refresh-0",
+        GITHUB_CLIENT_ID: "client-id",
+        OWNER_ID: "301524",
+        REVIEWER: "krelbot",
+        WORKFLOWS: [WORKFLOW],
+        MAX_REQUESTS: 200,
+        SESSION_MINUTES: 60,
+        ...changes,
+      },
+      durableObjects: {
+        SESSIONS: { className: "Session", useSQLite: true },
+        GITHUB_LOGIN: { className: "GitHubLogin", useSQLite: true },
+      },
+      outboundService: outside as never,
+    });
+  const runtime = new Miniflare(options(settings));
+  world.runtime = runtime;
+  t.after(() => runtime.dispose());
+  await runtime.ready;
+  return world;
+}

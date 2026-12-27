@@ -1,0 +1,7 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "krelbot-proxy-dev",
+  "main": "dev/index.ts",
+  "compatibility_date": "2026-12-01",
+  "secrets": { "required": ["SESSION_TOKEN", "CLAUDE_OAUTH_TOKEN"] }
+}

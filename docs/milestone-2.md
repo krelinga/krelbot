@@ -16,7 +16,7 @@ This milestone tests the assumptions about Claude that the [design](design.md) d
 
 ## What is here
 
-- `proxy/`: a minimal Worker. It accepts one fixed session token, replaces it with the Claude token and forwards the request to Anthropic. Milestone 3 adds real sessions.
+- `proxy/dev/`: a minimal Worker. It accepts one fixed session token, replaces it with the Claude token and forwards the request to Anthropic. The real proxy in `proxy/src/` has since replaced it, except for running evaluations.
 - `review/review.sh`: reviews one checkout. The first pass looks for problems, a second pass with fresh context tries to disprove them, and `decide.jq` turns what is left into a verdict. Any error means no verdict.
 - `review/evaluate.sh`: reviews every case in `review/cases/` and compares the results with what each case expects. To pass, a case with a bug must be rejected with a blocking finding at the bug's location. Read the findings as well, to check that they describe that bug. Each run's answers are kept under `review/results/`.
 
@@ -56,12 +56,12 @@ Only a deployed Worker shows whether the free plan's 10 ms of CPU time is enough
 
 ```sh
 npx wrangler login
-npx wrangler deploy --secrets-file .dev.vars
+npx wrangler deploy -c wrangler.dev.jsonc --secrets-file .dev.vars
 ```
 
 Set `ANTHROPIC_BASE_URL` to the address it prints, followed by `/anthropic`, and run the evaluation again. Check the Worker's CPU time and errors in the Cloudflare dashboard.
 
-Anyone who has the session token can use the subscription through a deployed Worker. When you are done, run `npx wrangler delete`.
+Anyone who has the session token can use the subscription through a deployed Worker. When you are done, run `npx wrangler delete -c wrangler.dev.jsonc`.
 
 ## 4. Finish
 

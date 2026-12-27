@@ -1,0 +1,337 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Response } from "miniflare";
+import { createWorld, identity, strangerKey, WORKFLOW } from "./world.ts";
+
+const message = async (response: { json(): Promise<unknown> }) =>
+  ((await response.json()) as { error: { message: string } }).error.message;
+
+const finding = (changes = {}) => ({
+  title: "Wrong total",
+  path: "a.sh",
+  line: 3,
+  blocking: true,
+  scenario: "With 11 items",
+  evidence: "Ran it",
+  resolution: "Round up",
+  ...changes,
+});
+const clean = { checked: "Everything", findings: [] };
+
+test("starts a session for a requested review", async (t) => {
+  const world = await createWorld(t);
+  const response = await world.post("/v1/sessions", identity());
+  assert.equal(response.status, 200);
+  const session = (await response.json()) as Record<string, string>;
+  assert.match(session.token, /^42-1000-1-[0-9a-f]{64}$/);
+  assert.equal(session.commit, "c0ffee");
+  assert.equal(session.base, "ba5e");
+});
+
+const refusals: [string, Record<string, unknown>, RegExp][] = [
+  ["another owner", { repository_owner_id: "1" }, /owner/],
+  ["a workflow in the reviewed repository", { job_workflow_ref: "krelinga/example/.github/workflows/review.yml@refs/tags/v1" }, /workflow/],
+  ["an unapproved version of the workflow", { job_workflow_ref: WORKFLOW.replace("tags/v1", "pull/7/merge") }, /workflow/],
+  ["a run without a reusable workflow", { job_workflow_ref: undefined }, /workflow/],
+  ["another event", { event_name: "pull_request_target" }, /event/],
+  ["a self-hosted runner", { runner_environment: "self-hosted" }, /self-hosted/],
+  ["a ref that is not a pull request", { ref: "refs/heads/main" }, /pull request/],
+  ["a run ID that is not a number", { run_id: "1/../2" }, /pull request/],
+];
+const forgeries: [string, string | undefined][] = [
+  ["no token", undefined],
+  ["a token that is not a JWT", "nonsense"],
+  ["a JWT that is not JSON", "a.b.c"],
+  ["an expired token", identity({ exp: Math.floor(Date.now() / 1000) - 1 })],
+  ["a token without an expiry", identity({ exp: undefined })],
+  ["a token that is not valid yet", identity({ nbf: Math.floor(Date.now() / 1000) + 600 })],
+  ["a token for another audience", identity({ aud: "https://github.com/krelinga" })],
+  ["a token from another issuer", identity({ iss: "https://example.com" })],
+  ["a token signed with another key", identity({}, { key: strangerKey })],
+  ["a token with an unknown key ID", identity({}, { key: strangerKey, kid: "key-2" })],
+  ["an unsigned token", identity({}, { alg: "none" })],
+  ["a token whose claims were changed", identity().replace(/\.[^.]+\./, `.${identity({ run_id: "5" }).split(".")[1]}.`)],
+];
+
+for (const endpoint of ["/v1/sessions", "/v1/gh/reviews"]) {
+  test(`${endpoint} refuses other callers`, async (t) => {
+    const world = await createWorld(t);
+    await world.start();
+    const before = world.to("api.github.com").length;
+    for (const [name, claims, reason] of refusals) {
+      const response = await world.post(endpoint, identity(claims), clean);
+      assert.equal(response.status, 403, name);
+      assert.match(await message(response), reason, name);
+    }
+    for (const [name, token] of forgeries) {
+      assert.equal((await world.post(endpoint, token, clean)).status, 401, name);
+    }
+    assert.equal(world.to("api.github.com").length, before, "GitHub was called for a refused run");
+    // Unknown key IDs do not make the proxy fetch the keys over and over.
+    assert.equal(world.to("jwks").length, 1);
+  });
+}
+
+test("refuses pull requests that krelbot should not review", async (t) => {
+  const world = await createWorld(t);
+  const original = world.pull;
+  for (const [name, changes, reason] of [
+    ["closed", { state: "closed" }, /not open/],
+    ["from a fork", { head: { sha: "c0ffee", repo: { id: 43 } } }, /forks/],
+    ["from a deleted fork", { head: { sha: "c0ffee", repo: null } }, /forks/],
+    ["not requested", { requested_reviewers: [{ login: "someone" }] }, /requested/],
+  ] as const) {
+    world.pull = { ...original, ...(changes as object) };
+    const response = await world.post("/v1/sessions", identity());
+    assert.equal(response.status, 403, name);
+    assert.match(await message(response), reason, name);
+  }
+});
+
+test("gives each attempt of a run one session", async (t) => {
+  const world = await createWorld(t);
+  const first = await world.start();
+  assert.equal((await world.post("/v1/sessions", identity())).status, 409);
+  const retry = await world.start({ run_attempt: "2" });
+  assert.notEqual(retry.token, first.token);
+});
+
+test("swaps the session token for the Claude token", async (t) => {
+  const world = await createWorld(t);
+  const { token } = await world.start();
+  const response = await world.runtime.dispatchFetch("https://proxy.test/anthropic/v1/messages?beta=true", {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "anthropic-beta": "a,b", "anthropic-version": "2023-06-01", "x-api-key": "leak" },
+    body: "prompt",
+  });
+  assert.equal(await response.text(), "reply");
+  const [call] = world.to("api.anthropic.com");
+  assert.equal(call.url, "https://api.anthropic.com/v1/messages?beta=true");
+  assert.equal(call.headers.get("authorization"), "Bearer real-claude-token");
+  assert.equal(call.headers.get("anthropic-beta"), "a,b");
+  assert.equal(call.headers.get("anthropic-version"), "2023-06-01");
+  assert.equal(call.headers.get("x-api-key"), null);
+  assert.equal(call.body, "prompt");
+});
+
+test("streams replies as they arrive", async (t) => {
+  const world = await createWorld(t);
+  const { token } = await world.start();
+  let push!: (text: string) => void;
+  world.anthropic = async () =>
+    new Response(new ReadableStream({ start: (controller) => void (push = (text) => controller.enqueue(new TextEncoder().encode(text))) }));
+  const reply = world.post("/anthropic/v1/messages", token);
+  while (!push) await new Promise((resolve) => setTimeout(resolve, 5));
+  push("first");
+  const reader = (await reply).body!.getReader();
+  assert.equal(new TextDecoder().decode((await reader.read()).value as Uint8Array), "first");
+  await reader.cancel();
+});
+
+test("refuses model calls without a valid session token", async (t) => {
+  const world = await createWorld(t);
+  const { token } = await world.start();
+  const zeros = "0".repeat(64);
+  for (const wrong of [undefined, "", "nonsense", `42-1000-1-${zeros}`, `42-9999-1-${zeros}`, token.replace("1000", "1001"), `${token}0`, identity(), "real-claude-token"]) {
+    assert.equal((await world.post("/anthropic/v1/messages", wrong)).status, 401, wrong);
+  }
+  assert.equal(world.to("api.anthropic.com").length, 0);
+});
+
+test("stops at the cap on model calls, even when they arrive together", async (t) => {
+  const world = await createWorld(t, { MAX_REQUESTS: 5 });
+  const { token } = await world.start();
+  const responses = await Promise.all(Array.from({ length: 12 }, () => world.post("/anthropic/v1/messages", token)));
+  assert.equal(responses.filter(({ status }) => status === 200).length, 5);
+  assert.equal(responses.filter(({ status }) => status === 403).length, 7);
+  assert.equal(world.to("api.anthropic.com").length, 5);
+});
+
+test("stops model calls when the session expires, but still accepts the result", async (t) => {
+  const world = await createWorld(t, { SESSION_MINUTES: 0 });
+  const { token } = await world.start();
+  const response = await world.post("/anthropic/v1/messages", token);
+  assert.equal(response.status, 401);
+  assert.match(await message(response), /expired/);
+  assert.equal((await world.post("/v1/gh/reviews", identity(), { failed: "it ran out of time" })).status, 200);
+});
+
+test("offers no other endpoints", async (t) => {
+  const world = await createWorld(t);
+  const { token } = await world.start();
+  for (const path of ["/", "/v1/messages", "/anthropic/v1/files", "/anthropic/v1/messages/", "/anthropic/v1/messages/../models", "/toString", "/v1/gh/reviews/1"]) {
+    assert.equal((await world.post(path, token)).status, 404, path);
+  }
+  assert.equal((await world.runtime.dispatchFetch("https://proxy.test/v1/sessions")).status, 404);
+  assert.equal((await world.post("/v1/gh/reviews", token, clean)).status, 401, "a session token can post a review");
+});
+
+test("approves when nothing blocks, and requests changes when something does", async (t) => {
+  const world = await createWorld(t);
+  const cases: [object, string][] = [
+    [clean, "APPROVE"],
+    [{ ...clean, findings: [finding({ blocking: false })] }, "APPROVE"],
+    [{ ...clean, findings: [finding({ blocking: false }), finding()] }, "REQUEST_CHANGES"],
+    [{ ...clean, event: "APPROVE", findings: [finding()] }, "REQUEST_CHANGES"],
+  ];
+  for (const [index, [submission, event]] of cases.entries()) {
+    const claims = { run_id: String(index) };
+    await world.start(claims);
+    const response = await world.post("/v1/gh/reviews", identity(claims), submission);
+    assert.deepEqual(await response.json(), { event, url: "https://github.com/review" });
+    const review = world.reviews().at(-1);
+    assert.equal(review.event, event);
+    assert.equal(review.commit_id, "c0ffee");
+  }
+});
+
+test("puts findings on their lines, and the others in the summary", async (t) => {
+  const world = await createWorld(t);
+  await world.start();
+  await world.post("/v1/gh/reviews", identity(), { ...clean, findings: [finding(), finding({ line: null, title: "No line" })] });
+  const [review] = world.reviews();
+  assert.equal(review.comments.length, 1);
+  assert.equal(review.comments[0].path, "a.sh");
+  assert.equal(review.comments[0].line, 3);
+  assert.equal(review.comments[0].side, "RIGHT");
+  for (const text of ["Wrong total", "With 11 items", "Ran it", "Round up"]) assert.ok(review.comments[0].body.includes(text), text);
+  assert.ok(review.body.includes("No line") && review.body.includes("Everything"));
+  assert.ok(!review.body.includes("Wrong total"));
+});
+
+test("moves every finding to the summary if GitHub refuses the comments", async (t) => {
+  const world = await createWorld(t);
+  world.reviewStatuses = [422, 200];
+  await world.start();
+  assert.equal((await world.post("/v1/gh/reviews", identity(), { ...clean, findings: [finding()] })).status, 200);
+  const review = world.reviews()[1];
+  assert.equal(review.event, "REQUEST_CHANGES");
+  assert.equal(review.commit_id, "c0ffee");
+  assert.equal(review.comments, undefined);
+  assert.ok(review.body.includes("a.sh:3") && review.body.includes("Wrong total"));
+});
+
+test("gives no verdict if the pull request changed during the review", async (t) => {
+  const world = await createWorld(t);
+  const original = world.pull;
+  const changed = [
+    { ...original, head: { ...original.head, sha: "newer" } },
+    { ...original, base: { ...original.base, ref: "release" } },
+  ];
+  for (const [index, pull] of changed.entries()) {
+    const claims = { run_id: String(index) };
+    world.pull = original;
+    await world.start(claims);
+    world.pull = pull;
+    world.reviewStatuses = [422, 200];
+    assert.equal((await world.post("/v1/gh/reviews", identity(claims), clean)).status, 200);
+    const [first, second] = world.reviews().slice(-2);
+    for (const review of [first, second]) {
+      assert.equal(review.event, "COMMENT");
+      assert.ok(review.body.includes("not a verdict") && review.body.includes("c0ffee"));
+    }
+    assert.equal(first.commit_id, "c0ffee");
+    assert.equal(second.commit_id, undefined);
+  }
+});
+
+test("reports a failed review without a verdict", async (t) => {
+  const world = await createWorld(t);
+  await world.start();
+  await world.post("/v1/gh/reviews", identity(), { failed: "usage limit reached", checked: "x", findings: [] });
+  const [review] = world.reviews();
+  assert.equal(review.event, "COMMENT");
+  assert.ok(review.body.includes("usage limit reached") && review.body.includes("not a verdict"));
+});
+
+test("refuses incomplete submissions", async (t) => {
+  const world = await createWorld(t);
+  await world.start();
+  const bad = [
+    "not json",
+    "null",
+    [],
+    {},
+    { failed: "" },
+    { checked: "x" },
+    { findings: [] },
+    { ...clean, findings: [null] },
+    { ...clean, findings: [finding({ blocking: undefined })] },
+    { ...clean, findings: [finding({ blocking: "false" })] },
+    { ...clean, findings: [finding({ line: 0 })] },
+    { ...clean, findings: [finding({ line: undefined })] },
+    { ...clean, findings: Array(101).fill(finding()) },
+  ];
+  for (const body of bad) assert.equal((await world.post("/v1/gh/reviews", identity(), body)).status, 400, JSON.stringify(body)?.slice(0, 80));
+  assert.equal(world.reviews().length, 0);
+  assert.equal((await world.post("/v1/gh/reviews", identity(), clean)).status, 200, "a refused submission used up the review");
+});
+
+test("posts one review for each session", async (t) => {
+  const world = await createWorld(t);
+  assert.equal((await world.post("/v1/gh/reviews", identity(), clean)).status, 403, "posted without a session");
+  await world.start();
+  const statuses = (await Promise.all([1, 2, 3].map(() => world.post("/v1/gh/reviews", identity(), clean)))).map(({ status }) => status);
+  assert.deepEqual(statuses.sort(), [200, 409, 409]);
+  assert.equal(world.reviews().length, 1);
+});
+
+test("can post again after GitHub refuses a review", async (t) => {
+  const world = await createWorld(t);
+  await world.start();
+  world.reviewStatuses = [403];
+  assert.equal((await world.post("/v1/gh/reviews", identity(), clean)).status, 502);
+  assert.equal((await world.post("/v1/gh/reviews", identity(), clean)).status, 200);
+});
+
+test("does not risk posting twice when GitHub fails", async (t) => {
+  const world = await createWorld(t);
+  await world.start();
+  world.reviewStatuses = [500];
+  assert.equal((await world.post("/v1/gh/reviews", identity(), { ...clean, findings: [finding()] })).status, 502);
+  assert.equal((await world.post("/v1/gh/reviews", identity(), clean)).status, 409);
+  assert.equal(world.reviews().length, 1);
+});
+
+test("logs in to GitHub once, even when several runs start together", async (t) => {
+  const world = await createWorld(t);
+  const ids = ["1", "2", "3", "4", "5"];
+  const responses = await Promise.all(ids.map((run_id) => world.post("/v1/sessions", identity({ run_id }))));
+  assert.deepEqual(responses.map(({ status }) => status), [200, 200, 200, 200, 200]);
+  assert.equal(world.refreshes, 1);
+  assert.equal(new URLSearchParams(world.to("oauth")[0].body).get("client_id"), "client-id");
+});
+
+test("replaces GitHub tokens that are about to expire", async (t) => {
+  const world = await createWorld(t);
+  world.accessLifetime = 60;
+  for (const run_id of ["1", "2", "3"]) assert.equal((await world.post("/v1/sessions", identity({ run_id }))).status, 200);
+  assert.equal(world.refreshes, 3);
+});
+
+test("uses a token that is about to expire if it cannot be replaced", async (t) => {
+  const world = await createWorld(t);
+  world.accessLifetime = 60;
+  await world.start({ run_id: "1" });
+  world.refreshToken = "revoked";
+  assert.equal((await world.post("/v1/sessions", identity({ run_id: "2" }))).status, 200);
+});
+
+test("says so when krelbot must log in again, and recovers with a new secret", async (t) => {
+  const world = await createWorld(t);
+  world.refreshToken = "a new login";
+  const response = await world.post("/v1/sessions", identity());
+  assert.equal(response.status, 502);
+  assert.match(await message(response), /authorize/);
+  await world.setSettings({ GITHUB_REFRESH_TOKEN: "a new login" });
+  assert.equal((await world.post("/v1/sessions", identity())).status, 200);
+});
+
+test("switches to a new secret while the old login still works", async (t) => {
+  const world = await createWorld(t);
+  await world.start({ run_id: "1" });
+  world.refreshToken = "a new login";
+  await world.setSettings({ GITHUB_REFRESH_TOKEN: "a new login" });
+  await world.start({ run_id: "2" });
+  assert.equal(world.refreshes, 2);
+});
