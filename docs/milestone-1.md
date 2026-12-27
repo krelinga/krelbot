@@ -69,7 +69,7 @@ This replaces the saved token and checks that the old one is rejected.
 
 ## 5. Finish
 
-The milestone is done when `run` and `refresh` both end with `All checks passed.` If a check fails, the design needs to change before the proxy is built. Record the result on the pull request or in the design doc.
+The milestone is done when `run` and `refresh` both end with `All checks passed.` If a check prints `FAIL`, the design needs to change before the proxy is built. An `inconclusive` error means GitHub did not respond, so try again. Record the result on the pull request or in the design doc.
 
 Keep the app for later milestones. To remove the token, revoke the app as `krelbot` under **Settings > Applications > Authorized GitHub Apps** and delete `~/.config/krelbot-milestone-1`.
 

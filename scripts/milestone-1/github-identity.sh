@@ -151,23 +151,31 @@ cmd_login() {
   say "Logged in as $login. Token saved to $TOKEN_FILE"
 }
 
+# try_token TOKEN : set STATUS to 200 if GitHub accepts it, or 401 if not. Anything
+# else, such as an outage, says nothing about the token.
+try_token() {
+  api "$1" GET /user
+  [[ $STATUS == 200 || $STATUS == 401 ]] ||
+    die "inconclusive: GitHub returned HTTP $STATUS, $(api_error). Try again."
+}
+
 cmd_refresh() {
   [[ -f $TOKEN_FILE ]] || die "not logged in; run: $0 login CLIENT_ID"
   local old
   old=$(token_field access_token)
-  api "$old" GET /user
+  try_token "$old"
   if [[ $STATUS == 401 ]]; then
     # Already expired, so its rejection would prove nothing. Start from a live token.
     rotate_token
     old=$(token_field access_token)
-    api "$old" GET /user
+    try_token "$old"
   fi
   [[ $STATUS == 200 ]] || die "could not confirm the current token works: HTTP $STATUS, $(api_error)"
   rotate_token
   TOKEN=$(token_field access_token)
-  api "$TOKEN" GET /user
+  try_token "$TOKEN"
   check "the new token works" test "$STATUS" = 200
-  api "$old" GET /user
+  try_token "$old"
   check "the old token is rejected" test "$STATUS" = 401
   finish
 }
@@ -201,11 +209,16 @@ pr_is() { jq -e --arg me "$EXPECTED_LOGIN" "$1" >/dev/null <<<"$PR"; }
 
 # pr_becomes TRIES SECONDS FILTER : GitHub updates PR state asynchronously, so poll.
 pr_becomes() {
-  local try
+  local try fetched
   for ((try = 1; try <= $1; try++)); do
-    if fetch_pr && pr_is "$3"; then return 0; fi
+    fetched=''
+    if fetch_pr; then
+      fetched=1
+      ! pr_is "$3" || return 0
+    fi
     sleep "$2"
   done
+  [[ -n $fetched ]] || die "inconclusive: GitHub stopped responding. Try again with a new PR."
   return 1
 }
 
@@ -235,7 +248,7 @@ cmd_run() {
   # Start from a state where only a missing approval blocks the PR. Otherwise the
   # later checks could pass or fail for unrelated reasons.
   pr_becomes 10 3 '.mergeable != "UNKNOWN" and .mergeStateStatus != "UNKNOWN"' ||
-    die "GitHub is unreachable or has not finished checking whether the PR can merge; try again"
+    die "GitHub has not finished checking whether the PR can merge; try again"
   require '.state == "OPEN" and (.isDraft | not)' "the PR must be open and not a draft"
   require '.isCrossRepository | not' "the PR must not come from a fork"
   require '.author.login != $me' "the PR must not be written by $EXPECTED_LOGIN"

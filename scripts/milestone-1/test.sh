@@ -44,10 +44,11 @@ case $url in
     [[ -e $FAKE/polled ]] || { touch "$FAKE/polled"; reply 200 '{"error":"authorization_pending"}'; }
     issue ;;
 esac
-[[ $auth == "Authorization: Bearer $(cat "$FAKE/valid-token")" || -e $FAKE/old-tokens-work ]] || reply 401 '{"message":"Bad credentials"}'
+[[ $auth == "Authorization: Bearer $(cat "$FAKE/valid-token")" || -e $FAKE/old-tokens-work ]] || reply "$(cat "$FAKE/rejected-status")" '{"message":"Bad credentials"}'
 case $url in
   */user) reply 200 "{\"login\":\"$(cat "$FAKE/login")\"}" ;;
   */graphql)
+    [[ ! -e $FAKE/outage ]] || reply 502 '<html>Bad Gateway</html>'
     if [[ -e $FAKE/flaky ]]; then
       mv "$FAKE/flaky" "$FAKE/flaky-next"
       reply 502 '<html>Bad Gateway</html>'
@@ -63,7 +64,8 @@ case $url in
     [[ $(jq -r .commit_id <<<"$body") == abc123 ]] || reply 422 '{"message":"wrong commit"}'
     case $(jq -r .event <<<"$body") in
       REQUEST_CHANGES) edit_pr -f "$FAKE/on-changes.jq"; touch "$FAKE/changes-posted" ;;
-      APPROVE) edit_pr -f "$FAKE/on-approval.jq"; rm -f "$FAKE/changes-posted" ;;
+      APPROVE) edit_pr -f "$FAKE/on-approval.jq"; rm -f "$FAKE/changes-posted"
+        [[ ! -e $FAKE/outage-after-approval ]] || touch "$FAKE/outage" ;;
       *) reply 422 '{"message":"unexpected event"}' ;;
     esac
     reply 200 "{\"user\":{\"login\":\"$(cat "$FAKE/reviewer")\"}}" ;;
@@ -84,6 +86,7 @@ scenario() {
   : >"$FAKE/valid-token"
   echo krelbot >"$FAKE/reviewer"
   echo 5 >"$FAKE/rerequest-after"
+  echo 401 >"$FAKE/rejected-status"
   echo '.reviewDecision = "CHANGES_REQUESTED" | .reviewRequests.nodes = []' >"$FAKE/on-changes.jq"
   echo '.reviewDecision = "APPROVED" | .mergeStateStatus = "CLEAN" | .reviewRequests.nodes = []' >"$FAKE/on-approval.jq"
   cat >"$FAKE/pr.json" <<'JSON'
@@ -150,6 +153,20 @@ scenario temporary-errors-are-retried
 expect 0 'Logged in' login Iv1.abc
 touch "$FAKE/flaky"
 expect 0 'All checks passed.' run owner/repo 7
+ok
+
+scenario outage-during-refresh-is-inconclusive
+expect 0 'Logged in' login Iv1.abc
+echo 502 >"$FAKE/rejected-status"
+expect 1 'inconclusive' refresh
+! grep -q '^FAIL' "$FAKE/out" || fail 'reported an outage as a failed check'
+ok
+
+scenario outage-during-run-is-inconclusive
+expect 0 'Logged in' login Iv1.abc
+touch "$FAKE/outage-after-approval"
+expect 1 'inconclusive' run owner/repo 7
+! grep -q '^FAIL' "$FAKE/out" || fail 'reported an outage as a failed check'
 ok
 
 scenario changes-do-not-register
