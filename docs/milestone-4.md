@@ -101,10 +101,20 @@ Claude Code has a setting, [`CLAUDE_CODE_SHELL_PREFIX`](https://code.claude.com/
 - `review.sh` runs as the runner's normal user, and starts only `claude` as the other user. That user cannot change the runner's checkout, the prompts or the saved findings.
 - That user can run one fixed script as root, which passes a command to this review's container and does nothing else. It reads the container's ID from a file that only root can change.
 - That user cannot open the container's checkout on the runner. Otherwise, a program that the container leaves there could give it root access.
-- The Claude Code version is pinned. A test with a stand-in for Anthropic has to show that commands still go through the wrapper before the version changes.
 - File tools may only read the checkout. A Claude Code setting, `permissions.blockReadsOutsideWorkingDirectories`, blocked other paths in a test even with permission checks off.
 
-**All scripts and prompts come from `krelinga/krelbot`, at the workflow's own commit.** In this repository, the pull request has its own copy of `review.sh`, and running that would put its code on the runner. Other tools and actions are pinned, and nothing is cached, because another job in the pull request's workflow could fill the cache.
+**Claude Code's version is not pinned, but its behavior is checked before every review.** It changes too often for a pinned version to stay current. Each run installs the newest version in its `stable` release channel, which is usually about a week behind the latest. Then it runs that version once with the real options, user and container, and a local stand-in for Anthropic that asks for a few fixed steps. The review goes ahead only if:
+
+- A command runs in the container, not on the runner
+- Reading a file in the checkout works, and reading one outside it is refused
+- A hook in the checkout's settings does not run
+- The answer comes back in the expected format
+
+Otherwise there is no review, and krelbot posts a comment that names the version and the failed check. In a trial without a container, this took less than a second, used no model calls, and noticed when the wrapper, the read limit and the hook protection were turned off.
+
+The check covers safety and basic function, not how good the reviews are. Each review therefore names the Claude Code version it used, so that a drop in quality can be traced. It also cannot recognize a malicious release.
+
+**All scripts and prompts come from `krelinga/krelbot`, at the workflow's own commit.** In this repository, the pull request has its own copy of `review.sh`, and running that would put its code on the runner. All other tools and actions are pinned, and nothing is cached, because another job in the pull request's workflow could fill the cache.
 
 ### Two checkouts
 
@@ -134,7 +144,7 @@ A repository adds one short file that calls `krelinga/krelbot/.github/workflows/
 1. Starts a session with the proxy, which returns the commit and base to review.
 2. Checks out that commit twice, without leaving the `GITHUB_TOKEN` in the git config.
 3. Builds and starts the dev container, and runs its setup commands. The `devcontainer` CLI gets a clean environment, because a config can copy the runner's variables into the container, including those for requesting identity tokens.
-4. Runs `review.sh`.
+4. Installs Claude Code, checks how it behaves, and runs `review.sh`.
 5. Posts the review. If an earlier step failed, it posts a comment saying so instead, whenever the proxy gave it a session.
 
 Each step gets its own time limit, which together must fit within the session's 60 minutes. A newer request for the same pull request cancels the older run.
@@ -171,7 +181,7 @@ Each step is its own pull request.
 - A stacked pull request without problems gets a comment, not an approval or a passing check. After it is moved to `main`, it cannot merge until krelbot approves it there. This is tested with its lower branch rewritten during the review, and again after it.
 - A pull request that changes the dev container is reviewed in the new one.
 - A repository that uses the `docker-in-docker` feature gets a normal review, in which `krelbot` builds and runs a container.
-- The wrapper test fails when the wrapper is not used.
+- The check before each review stops it, with a comment, when any one of the things it looks for is broken on purpose.
 - Setup that changes a tracked file does not stop the review.
 - Ten posted reviews stay within the free plan's 10 ms of CPU time, and average 7 ms or less. Otherwise the proxy moves to the paid plan. The only approval measured so far took 8 ms.
 
