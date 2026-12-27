@@ -185,37 +185,40 @@ test("approves when nothing blocks, and requests changes when something does", a
     const review = world.reviews().at(-1);
     assert.equal(review.event, event);
     assert.equal(review.commit_id, "c0ffee");
-    assert.deepEqual(world.states().splice(statesBefore), event === "APPROVE" ? ["pending", "success"] : ["failure"]);
-    const { description, ...status } = world.statuses().at(-1)!;
-    assert.deepEqual(status, {
-      commit: "c0ffee",
-      context: "krelbot/review",
-      state: event === "APPROVE" ? "success" : "failure",
-      target_url: "https://github.com/krelinga/example/pull/7",
+    assert.deepEqual(world.states().splice(statesBefore), event === "APPROVE" ? ["in_progress", "success"] : ["failure"]);
+    const { id, output, ...check } = world.checks.at(-1) as Record<string, any>;
+    assert.equal(world.checks.length, index + 1, "left another check behind");
+    assert.ok(output.title && output.summary);
+    assert.deepEqual(check, {
+      name: "krelbot/review",
+      head_sha: "c0ffee",
+      status: "completed",
+      conclusion: event === "APPROVE" ? "success" : "failure",
+      details_url: "https://github.com/krelinga/example/pull/7",
     });
   }
 });
 
-test("posts no approval if an old commit status cannot be cleared", async (t) => {
+test("posts no approval if an old check cannot be cleared", async (t) => {
   const world = await createWorld(t);
   await world.start();
   for (const code of [403, 0]) {
-    world.statusCodes = [code];
+    world.checkStatuses = [code];
     const response = await world.post("/v1/gh/reviews", identity(), clean);
     assert.equal(response.status, 502);
-    assert.match(await message(response), /could not clear the commit status/);
+    assert.match(await message(response), /could not clear the check/);
   }
   assert.equal(world.reviews().length, 0);
   assert.equal((await world.post("/v1/gh/reviews", identity(), clean)).status, 200, "could not try again");
 });
 
-test("still requests changes if the commit status cannot be set", async (t) => {
+test("still requests changes if the check cannot be set", async (t) => {
   const world = await createWorld(t);
   const blocking = { ...clean, findings: [finding()] };
-  // The status is tried again once the review is posted.
+  // The check is tried again once the review is posted.
   for (const [run_id, codes, expected] of [["1", [500], 200], ["2", [403, 403], 502], ["3", [0, 0], 502]] as const) {
     await world.start({ run_id });
-    world.statusCodes = [...codes];
+    world.checkStatuses = [...codes];
     const response = await world.post("/v1/gh/reviews", identity({ run_id }), blocking);
     assert.equal(response.status, expected);
     if (expected === 502) assert.match(await message(response), /could not mark the commit as not approved/);
@@ -228,7 +231,7 @@ test("still requests changes if the commit status cannot be set", async (t) => {
 test("says so if an approved commit cannot be marked", async (t) => {
   const world = await createWorld(t);
   await world.start();
-  world.statusCodes = [201, 500];
+  world.checkStatuses = [201, 500];
   const response = await world.post("/v1/gh/reviews", identity(), clean);
   assert.equal(response.status, 502);
   assert.match(await message(response), /could not mark the commit as approved/);
@@ -309,7 +312,7 @@ test("gives no verdict if the pull request changed during the review", async (t)
     assert.equal(first.commit_id, "c0ffee");
     assert.equal(second.commit_id, undefined);
   }
-  assert.equal(world.statuses().length, 0);
+  assert.equal(world.checks.length, 0);
 });
 
 test("reports a failed review without a verdict", async (t) => {
@@ -317,7 +320,7 @@ test("reports a failed review without a verdict", async (t) => {
   await world.start();
   await world.post("/v1/gh/reviews", identity(), { failed: "usage limit reached", checked: "x", findings: [] });
   const [review] = world.reviews();
-  assert.equal(world.statuses().length, 0);
+  assert.equal(world.checks.length, 0);
   assert.equal(review.event, "COMMENT");
   assert.ok(review.body.includes("usage limit reached") && review.body.includes("not a verdict"));
 });
@@ -389,8 +392,9 @@ test("withdraws an approval if a push arrives just before it", async (t) => {
     assert.deepEqual(events, ["APPROVE", "REQUEST_CHANGES"]);
     assert.equal(response.status, status, run_id);
     if (status === 502) assert.match(await message(response), /could not withdraw/);
-    assert.equal(world.statuses().filter(({ state }) => state === "success").length, 0);
+    assert.equal(world.states().filter((state) => state === "success").length, 0);
     if (status === 200) assert.equal(world.states().at(-1), "failure");
+    if (status === 200) assert.equal(world.checks.at(-1)!.conclusion, "failure");
   }
 });
 

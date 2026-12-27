@@ -85,7 +85,7 @@ export async function logIn(env: Env): Promise<string> {
   return token;
 }
 
-export async function github(token: string, method: "GET" | "POST", path: string, body?: unknown): Promise<Response> {
+export async function github(token: string, method: "GET" | "POST" | "PATCH", path: string, body?: unknown): Promise<Response> {
   return fetch(`https://api.github.com${path}`, {
     method,
     headers: {

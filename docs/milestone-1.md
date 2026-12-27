@@ -35,7 +35,7 @@ Go to **Settings > Developer settings > GitHub Apps > New GitHub App** and set:
 | Webhook > Active | Off |
 | Repository permissions > Contents | Read-only |
 | Repository permissions > Pull requests | Read and write |
-| Repository permissions > Commit statuses | Read and write (needed from milestone 3) |
+| Repository permissions > Checks | Read and write (needed from milestone 3) |
 | Where can this GitHub App be installed? | Only on this account |
 
 If you change permissions later, they take effect only after you approve them for each installation, under **Settings > Applications**.
