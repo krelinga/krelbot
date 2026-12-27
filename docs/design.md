@@ -156,10 +156,10 @@ A check does not have this problem: it belongs to one commit, and a [required ch
 
 - Each repository’s ruleset must accept the check only from krelbot’s app. Otherwise, anyone with write access can satisfy the rule with a commit status of the same name.
 - It has to be a check, not a commit status. In [a test on a sandbox repository](https://github.com/krelinga/krelbot-sandbox/pull/2), GitHub credited checks posted on behalf of `krelbot` to the app, and the rule accepted them. It did not accept statuses posted the same way. The owner’s `gh` login could neither create nor change the app’s check. The same test showed why the check is needed: with dismissal of stale approvals turned off, an approval still counted after later pushes.
-- **The rule trusts the app, not only `krelbot`.** The app’s client ID is public, so while device flow is turned on, another collaborator can probably log in through the app and post a passing check as themselves. Turn device flow off whenever `krelbot` is not logging in. Without it, a login needs a client secret, and the app has none.
+- **The rule trusts the app, not only `krelbot`.** The app’s client ID is public, so while device flow is turned on, another collaborator can probably log in through the app and post a passing check as themselves. Turn device flow off whenever `krelbot` is not logging in; refreshing its tokens still works. With it off, a login needs a client secret, and the app has none.
 - Require the check as well as an approval, not instead of one. A check belongs to a commit, so two PRs with the same head commit share it.
 - A check does not change when the PR’s target branch does, so the proxy still checks for that itself.
-- Once this works, decide whether withdrawing approvals is still worth keeping.
+- Once the check works in real reviews and every repository requires it, [remove the code that withdraws approvals](https://github.com/krelinga/krelbot/issues/8).
 
 ### Working with author agents
 
@@ -214,7 +214,7 @@ The proxy is a TypeScript Cloudflare Worker with SQLite-backed Durable Objects, 
 - **Sessions are isolated.** Each run gets its own Durable Object, holding its PR, commit, expiry and request count.
 - **Secrets are few.** The Claude token is stored as a Worker secret, and so is the GitHub refresh token that starts `krelbot`’s login. GitHub accepts that one once; the Durable Object holds the tokens that follow. Setting a new one logs `krelbot` in again. The app’s client secret is not needed, because `krelbot` authorizes the app through device flow, and [those tokens refresh without it](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens).
 
-The [free plan includes these Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) but allows only 10 ms of CPU time per request. The proxy therefore passes response streams through without parsing them. If that is still too tight, the paid plan starts at $5 a month.
+The [free plan includes these Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) but allows only 10 ms of CPU time per request. The proxy therefore passes response streams through without parsing them. In [milestone 3](milestone-3.md), model calls took 1–2 ms, but posting an approval took 8 ms. If that is still too tight, the paid plan starts at $5 a month.
 
 Logs record the repository, PR, run and request count, but not prompts or code.
 
@@ -241,8 +241,8 @@ The riskiest assumptions come first, and each milestone ends with something that
 
 1. **Prove the GitHub identity (done).** Create the app, authorize it as `krelbot`, and post both verdicts by script. Done when a request for changes blocks a test PR, and a later approval unblocks it and satisfies a branch rule requiring one approval.
 2. **Prove the review locally (done, [with limits](milestone-2.md)).** Run Claude Code in a dev container against saved PRs, some with known bugs, through a minimal Worker that swaps the token. Done when a full review streams through the Worker, the output is valid JSON, and the known bugs are found without excessive false alarms.
-3. **Build the proxy.** Extend the Worker with sessions, identity checks, review posting and [a check](#tying-an-approval-to-a-commit), and deploy it to Cloudflare. Done when a full review through the deployed Worker stays within the plan’s CPU limit, and requests with a wrong workflow, owner, PR or expired token are all refused in tests.
-4. **Connect the workflow.** Use this repository as the first one reviewed. Done when requesting `krelbot` here produces a real review. Decide what to do when a dev container’s setup changes tracked files, because `review.sh` refuses to start then. Also decide how to split the workflow into jobs: a PR’s dev container config can [run commands on the runner itself](https://containers.dev/implementors/json_reference/), so a single job would let the PR’s code request identity tokens and post its own review.
+3. **Build the proxy ([done](milestone-3.md)).** Extend the Worker with sessions, identity checks, review posting and [a check](#tying-an-approval-to-a-commit), and deploy it to Cloudflare. Done when a full review through the deployed Worker stays within the plan’s CPU limit, and requests with a wrong workflow, owner, PR or expired token are all refused in tests.
+4. **Connect the workflow.** Use this repository as the first one reviewed. Done when requesting `krelbot` here produces a real review. Decide what to do when a dev container’s setup changes tracked files, because `review.sh` refuses to start then. Keep measuring the proxy’s CPU time. Also decide how to [split the workflow into jobs](https://github.com/krelinga/krelbot/issues/9): a PR’s dev container config can [run commands on the runner itself](https://containers.dev/implementors/json_reference/), so a single job would let the PR’s code request identity tokens and post its own review.
 5. **Add a second repository** and write the setup guide. Done when setup needs only the three documented steps.
 
 ## Follow-ups
