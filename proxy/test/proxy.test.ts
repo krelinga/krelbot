@@ -296,6 +296,8 @@ test("gives no verdict if the pull request changed during the review", async (t)
   const changed = [
     { ...original, head: { ...original.head, sha: "newer" } },
     { ...original, base: { ...original.base, ref: "release" } },
+    // Also when the pull request could not have been approved anyway.
+    { ...original, head: { ...original.head, sha: "newer" }, base: { ...original.base, repo: { ...original.base.repo, default_branch: "trunk" } } },
   ];
   for (const [index, pull] of changed.entries()) {
     const claims = { run_id: String(index) };
@@ -308,6 +310,7 @@ test("gives no verdict if the pull request changed during the review", async (t)
     for (const review of [first, second]) {
       assert.equal(review.event, "COMMENT");
       assert.ok(review.body.includes("not a verdict") && review.body.includes("c0ffee"));
+      assert.ok(!review.body.includes("not an approval"));
     }
     assert.equal(first.commit_id, "c0ffee");
     assert.equal(second.commit_id, undefined);

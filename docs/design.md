@@ -12,7 +12,7 @@ Four decisions shape the rest of the design:
 
 - **Post reviews as the `krelbot` user, through the GitHub App.** The machine user authorizes the app once, and the proxy acts on its behalf.
 - **Run the proxy on Cloudflare Workers, using the owner’s Claude subscription.** There is no server to maintain and no per-token bill, but reviews count against the subscription’s usage limits.
-- **Keep GitHub write access out of the job.** Code from the PR runs there, so it gets only a capped, single-run token for model calls. The proxy decides what is posted.
+- **Keep credentials away from the PR’s code.** The dev container, where that code runs, gets none. Claude Code gets only a capped, single-run token for model calls. The job itself can post only its own review, through the proxy.
 - **Keep Claude Code out of the dev container.** It runs beside the container, and only its shell commands run inside. [Milestone 4](milestone-4.md) has the reasons.
 
 ## Goals and non-goals
@@ -253,6 +253,8 @@ A PR can take over the runner through its dev container: with a privileged conta
 
 This is accepted, because only accounts that can push to a repository can open PRs that krelbot reviews. Today, those are the owner and the owner’s agents. **Reconsider it before adding other collaborators.** Splitting the workflow into jobs would not help, because the job that runs the review still writes the findings. [Milestone 4](milestone-4.md#why-not-split-the-jobs) compares the options.
 
+The workflow accepts no secrets, and repositories must not pass it any with `secrets: inherit`, because code that takes over the runner could read them.
+
 Where a faked approval would do real harm, make the owner the code owner of every file. Requiring one human approval is not enough, because the faked one counts. This works only once author agents have [their own account](https://github.com/krelinga/krelbot/issues/12): until then they use the owner’s login, which can bypass the review, and the owner cannot approve PRs opened from the owner’s own account.
 
 ### Risks and mitigations
@@ -285,7 +287,7 @@ The riskiest assumptions come first, and each milestone ends with something that
 Krelbot is only safe on a repository whose settings are right, so setup should be automated and then checked.
 
 - **Automate repository setup.** A script the owner runs applies the same settings to every repository: app access, `krelbot` as a collaborator, the workflow file, a `CODEOWNERS` file, and a branch ruleset that requires code owner review and the `krelbot/review` check from krelbot’s app, dismisses stale approvals, and blocks force pushes. It should be safe to re-run, so it can also repair settings that have drifted. It runs with the owner’s credentials, so the app never needs admin access.
-- **Check the setup before each review.** Before issuing a session, the proxy confirms the base branch has the required rules and `CODEOWNERS` entries. If anything is missing, it refuses to start and says what to fix. The script and the proxy should share one list of required settings, so they cannot disagree.
+- **Check the setup before each review.** Before issuing a session, the proxy confirms the default branch has the required rules and `CODEOWNERS` entries. If anything is missing, it refuses to start and says what to fix. The script and the proxy should share one list of required settings, so they cannot disagree.
 
 ## Open questions
 

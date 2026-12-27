@@ -174,7 +174,7 @@ This repository has no rulesets, and `krelbot` is not a collaborator yet. It nee
 
 ## Build order
 
-Each step is its own pull request.
+Each step is its own pull request. Until step 3 is done, this document describes the workflow as planned, not as built.
 
 1. **Change the proxy** to approve only pull requests that target the default branch.
 2. **Change `review.sh` and the prompts** to use the wrapper, the diff from the runner and two checkouts. Then run the evaluation again, more than once. The realistic case was already missed in two of four runs, so this checks that it does not get worse.
