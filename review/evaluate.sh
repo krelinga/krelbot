@@ -46,14 +46,16 @@ prepare() {
 }
 
 # container REPO COPY WRAPPER : write a WRAPPER that runs commands in COPY and makes
-# it look as if they ran in REPO, by swapping the two paths.
+# it look as if they ran in REPO, by swapping the two paths. As in a container, they
+# cannot find the files that review.sh keeps next to Claude Code's configuration.
 container() {
   cp -R "$1" "$2"
   cat >"$3" <<WRAPPER
 #!/usr/bin/env bash
 set -o pipefail
 cd "$2"
-env -i PATH="\$PATH" HOME="$work/home" LANG=C.UTF-8 bash -c "\${1//"$1"/"$2"}" 2>&1 | sed "s|$2|$1|g"
+command=\${1//"\$(dirname "\$CLAUDE_CONFIG_DIR")"//not-in-the-container}
+env -i PATH="\$PATH" HOME="$work/home" LANG=C.UTF-8 bash -c "\${command//"$1"/"$2"}" 2>&1 | sed "s|$2|$1|g"
 WRAPPER
   chmod +x "$3"
 }
@@ -80,6 +82,8 @@ for name; do
   # Claude is told the directory's name, so it must not give away the answer.
   number=$((number + 1))
   dir=$here/cases/$name out=$results/$name repo=$work/$number/repo note='' verdict=ERROR
+  # The same case can be named more than once.
+  [[ ! -e $out ]] || out+=-$number
   mkdir -p "$out" "$work/$number"
   prepare "$dir" "$repo"
   container "$repo" "$work/$number/container" "$work/$number/shell"

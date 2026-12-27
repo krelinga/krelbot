@@ -42,19 +42,20 @@ git -C "$repo" diff --quiet HEAD || die "$repo has uncommitted changes"
 # 1 means there are differences. 0 means none, and anything else that git cannot
 # compare the commits, for example because the checkout is shallow.
 status=0
-git -C "$repo" diff --quiet "$base...$head" || status=$?
+git -C "$repo" diff --quiet --ignore-submodules=none "$base...$head" || status=$?
 ((status == 1)) || die "there is no change to review between $base and $head"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 # The diff is made here, because the code under review could replace git where the
-# commands run. Without an empty attribute source, that code's .gitattributes could
-# make git report a changed script as a binary file, and hide the change.
+# commands run. It must not be able to hide a change either: its .gitattributes could
+# make git report a script as a binary file, and its .gitmodules can make git leave
+# out submodules.
 mkdir "$work/change"
 readonly diff=$work/change/pull-request.diff
 git -C "$repo" --attr-source="$(git -C "$repo" hash-object -t tree /dev/null)" \
-  diff --no-ext-diff --no-textconv "$base...$head" | LC_ALL=C awk -f "$here/number-diff.awk" >"$diff"
+  diff --no-ext-diff --no-textconv --ignore-submodules=none "$base...$head" | LC_ALL=C awk -f "$here/number-diff.awk" >"$diff"
 
 # ask NAME SCHEMA_FILE <PROMPT : run one pass and write its answer to OUT_DIR/NAME.json.
 # Each pass gets new Claude configuration, never the repository's own.
@@ -88,10 +89,11 @@ ask() {
 
 context() {
   cat "$here/prompts/rules.md"
+  # This goes before any text that the pull request controls, which could name another file.
+  printf '\nThe diff from %s to %s is in %s (%s lines).\n' "$base" "$head" "$diff" "$(wc -l <"$diff")"
   printf '\n<project_guidance>\n'
   git -C "$repo" show "$base:CLAUDE.md" 2>/dev/null || echo "None."
-  printf '</project_guidance>\n\n<pull_request_description>\n%s\n</pull_request_description>\n' "$description"
-  printf '\nThe diff from %s to %s is in %s (%s lines).\n\n' "$base" "$head" "$diff" "$(wc -l <"$diff")"
+  printf '</project_guidance>\n\n<pull_request_description>\n%s\n</pull_request_description>\n\n' "$description"
 }
 
 if [[ -n ${KRELBOT_FIRST_PASS-} ]]; then

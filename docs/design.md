@@ -124,13 +124,13 @@ Claude Code runs non-interactively and returns JSON that matches a fixed schema.
 
 **Shell commands run in the dev container.** `CLAUDE_CODE_SHELL_PREFIX` passes each one to a wrapper script, which sends it there. That setting is meant for logging, so nothing depends on it alone: Claude Code’s user has no `sudo`, Docker access or identity token, and its file tools can read only the checkout and the diff. [Milestone 4](milestone-4.md#claude-code-on-the-runner) has the details.
 
-**The diff is made on the runner,** because the PR’s code could replace `git` in the container. It ignores the PR’s `.gitattributes`, which could otherwise make git report a changed script as a binary file and hide the change. Each line shows its number in the new file, so that comments land on the right lines.
+**The diff is made on the runner,** because the PR’s code could replace `git` in the container. It ignores settings in the PR that could hide a change: `.gitattributes` can make git report a changed script as a binary file, and `.gitmodules` can make it leave out submodules. Each line shows its number in the new file, so that comments land on the right lines.
 
 **Claude Code’s version is not pinned.** It changes too often for that. Each run installs the newest release with `apt`, from [Anthropic’s signed repository](https://code.claude.com/docs/en/setup#install-with-linux-package-managers), and first checks that it still behaves as krelbot needs, using a stand-in for Anthropic and no model calls. If not, there is no review, and krelbot posts a comment that names the version and the failed check. The owner can then set an older version in the workflow and move the `v1` tag to that commit. After that, request `krelbot` again; GitHub’s button to re-run a job would use the old workflow.
 
 ### Permission checks
 
-Claude Code allows the reviewer every shell command, except a few that it always checks. Nobody is there to approve a command, so it refuses those: writes inside `.git` or to its own settings, and deletions that look dangerous. The prompt tells the reviewer to put a refused command in a script, which is not checked.
+Claude Code allows the reviewer every shell command, except a few that it always checks. Nobody is there to approve a command, so it refuses those: writes inside `.git` or to its own settings, and deletions that look dangerous. The prompt tells the reviewer to put a refused command in a script, which is not checked. No evaluation has needed that yet, so it is not known how well the reviewer follows it.
 
 This is as good as turning the checks off, which milestone 2 did after they refused harmless test commands and a change was approved that had only been read. In a test of 45 ordinary commands, only two were refused that would have run with the checks off. In return, `--restricted` limits what the file tools can read, and it does not work with the checks off. Another setting, `blockReadsOutsideWorkingDirectories`, does, but it refused 15 of the first 20 commands.
 

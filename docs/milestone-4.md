@@ -126,7 +126,7 @@ The check says nothing about how good the reviews are. Each review names the Cla
 ### Two checkouts
 
 - **The runner never runs git in the container's checkout.** The pull request's code could change that checkout's git config, which can run commands.
-- **The diff comes from the runner.** Code in the container could replace `git` there and show the reviewer a harmless change. It also ignores the pull request's `.gitattributes`, which could make git call a changed script binary and hide the change.
+- **The diff comes from the runner.** Code in the container could replace `git` there and show the reviewer a harmless change. It also ignores settings in the pull request's `.gitattributes` and `.gitmodules` that could hide a change.
 - **Both checkouts use the same path,** so that a path works in both the file tools and the shell. The runner's copy has no symbolic links.
 - **Every command starts in the project directory,** because Claude Code can no longer track `cd`. It has a setting for this, `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR`.
 - **The wrapper stops commands inside the container** when their time is up, and Claude Code's background commands are turned off.
@@ -135,9 +135,9 @@ The check says nothing about how good the reviews are. Each review names the Cla
 
 This also settles an open question: setup that changes tracked files no longer stops the review, because it changes only the container's checkout. The container also no longer needs Claude Code or a non-root user.
 
-**Tested without a container.** `evaluate.sh` runs the reviewer's commands in a second copy of the repository on the same machine, and makes it look as if both copies had the same path. On December 27, 2026, all seven cases gave the expected result twice, and Claude Code refused no commands. The realistic case, which two of four earlier runs had missed, was caught both times, and in two runs before that. Four runs are too few to say that reviews got better.
+**Tested without a container.** `evaluate.sh` runs the reviewer's commands in a second copy of the repository on the same machine, and makes it look as if both copies had the same path. On December 27, 2026, all seven cases gave the expected result twice with the final prompts, and Claude Code refused no commands. The realistic case, which two of four earlier runs had missed, was caught in all six runs that day. That is too few to say that reviews got better.
 
-Those two earlier runs found one problem: the reviewer reported line numbers of the diff, not of the file, so comments would have landed on the wrong lines. The diff now shows each line's number in the file. The case that had failed then passed six times out of six.
+The first two of those runs found one problem: the reviewer reported line numbers of the diff, not of the file, so comments would have landed on the wrong lines. The diff now shows each line's number in the file. The case that had failed then passed all eight times.
 
 ### What this does not solve
 
@@ -199,7 +199,7 @@ Each step is its own pull request. Until step 3 is done, this document describes
 
 ## Still to be proven
 
-- The wrapper works with a real container, including one started by Docker Compose, and including time limits, large output and tools that the container's shell setup provides.
+- The wrapper works with a real container, which must have `bash`, including one started by Docker Compose, and including time limits, large output and tools that the container's shell setup provides.
 - The runner's checkout can use the container's path, which the pull request's config chooses. The workflow has to stop with a clear message if that path is unsafe or already exists on the runner.
 - Reviews are as good with two checkouts as with one, in a real container too. If they are not, the second checkout is the first thing to drop. The diff and `CLAUDE.md` would then be read before the container starts, and setup that changes tracked files would be a problem again.
 - Claude Code works as a user with no privileges and can use git in a checkout it does not own.

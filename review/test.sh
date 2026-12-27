@@ -117,6 +117,23 @@ save attributes
 expect '.event == "APPROVE"'
 grep -q '^     1 +Planted guidance' "$FAKE/diff1" || fail 'hid the change'
 
+name='the change cannot hide a submodule'
+git -C "$work/repo" checkout -q --detach "$change"
+submodule() { git -C "$work/repo" update-index --add --cacheinfo "160000,$(printf "%040d" "$1"),lib"; git -C "$work/repo" -c user.name=t -c user.email=t@example.com commit -qm "submodule $1"; }
+printf '[submodule "lib"]\n\tpath = lib\n\turl = ./lib\n\tignore = all\n' >"$work/repo/.gitmodules"
+git -C "$work/repo" add .gitmodules
+submodule 1
+change_base=$base base=$(git -C "$work/repo" rev-parse HEAD)
+submodule 2
+expect '.event == "APPROVE"'
+base=$change_base
+grep -q '^     1 +Subproject commit 0*2$' "$FAKE/diff1" || fail 'hid the submodule'
+
+name='the diff is named before any text from the pull request'
+lines=$(grep -nE 'pull-request.diff|<project_guidance>|<pull_request_description>' "$FAKE/prompt1" | head -1)
+[[ $lines == *pull-request.diff* ]] || fail "$lines comes first"
+printf 'ok - %s\n' "$name"
+
 name='the diff shows the line numbers of the new files'
 git -C "$work/repo" checkout -q --detach "$change"
 seq 30 >"$work/repo/a"
