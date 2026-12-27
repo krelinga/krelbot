@@ -148,6 +148,19 @@ This has three consequences:
 
 Style nits are left out. A finding that does not map to a line in the diff goes in the review summary, because GitHub can reject the whole review over one bad line reference. The runner works out which lines those are. If GitHub still rejects the review, the proxy puts every finding in the summary.
 
+### Tying an approval to a commit
+
+*Planned for milestone 3; not built yet.*
+
+GitHub records which commit a review was for, but its docs do not say that an approval counts only for that commit. A push that lands just before an approval could be merged without being reviewed. Withdrawing the approval afterwards can fail, or come too late.
+
+A commit status does not have this problem: it belongs to one commit, and a [required status must pass on the latest one](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks). So when krelbot approves, the proxy also sets a `krelbot/review` status on the commit it reviewed, and repositories require that status before merging.
+
+- The app needs Commit statuses write, in addition to its current permissions. Add it before `krelbot` authorizes the app again.
+- Each repository’s ruleset must accept the status only from krelbot’s app, because anyone with write access can set one.
+- A status does not change when the PR’s target branch does, so the proxy still checks for that itself.
+- Once this works, decide whether withdrawing approvals is still worth keeping.
+
 ### Working with author agents
 
 Authors will eventually be agents too, so GitHub’s own review states carry the conversation:
@@ -228,7 +241,7 @@ The riskiest assumptions come first, and each milestone ends with something that
 
 1. **Prove the GitHub identity (done).** Create the app, authorize it as `krelbot`, and post both verdicts by script. Done when a request for changes blocks a test PR, and a later approval unblocks it and satisfies a branch rule requiring one approval.
 2. **Prove the review locally (done, [with limits](milestone-2.md)).** Run Claude Code in a dev container against saved PRs, some with known bugs, through a minimal Worker that swaps the token. Done when a full review streams through the Worker, the output is valid JSON, and the known bugs are found without excessive false alarms.
-3. **Build the proxy.** Extend the Worker with sessions, identity checks and review posting, and deploy it to Cloudflare. Done when a full review through the deployed Worker stays within the plan’s CPU limit, and requests with a wrong workflow, owner, PR or expired token are all refused in tests.
+3. **Build the proxy.** Extend the Worker with sessions, identity checks, review posting and [a commit status](#tying-an-approval-to-a-commit), and deploy it to Cloudflare. Done when a full review through the deployed Worker stays within the plan’s CPU limit, and requests with a wrong workflow, owner, PR or expired token are all refused in tests. Still to fix: a withdrawal that gets no reply should be logged with its PR, and a run should be told to try again, not that its token is invalid, when GitHub’s signing keys could not be fetched.
 4. **Connect the workflow.** Use this repository as the first one reviewed. Done when requesting `krelbot` here produces a real review. Decide what to do when a dev container’s setup changes tracked files, because `review.sh` refuses to start then. Also decide how to split the workflow into jobs: a PR’s dev container config can [run commands on the runner itself](https://containers.dev/implementors/json_reference/), so a single job would let the PR’s code request identity tokens and post its own review.
 5. **Add a second repository** and write the setup guide. Done when setup needs only the three documented steps.
 
@@ -236,7 +249,7 @@ The riskiest assumptions come first, and each milestone ends with something that
 
 Krelbot is only safe on a repository whose settings are right, so setup should be automated and then checked.
 
-- **Automate repository setup.** A script the owner runs applies the same settings to every repository: app access, `krelbot` as a collaborator, the workflow file, a `CODEOWNERS` file, and a branch ruleset that requires code owner review and dismisses stale approvals. It should be safe to re-run, so it can also repair settings that have drifted. It runs with the owner’s credentials, so the app never needs admin access.
+- **Automate repository setup.** A script the owner runs applies the same settings to every repository: app access, `krelbot` as a collaborator, the workflow file, a `CODEOWNERS` file, and a branch ruleset that requires code owner review and the `krelbot/review` status from krelbot’s app, and dismisses stale approvals. It should be safe to re-run, so it can also repair settings that have drifted. It runs with the owner’s credentials, so the app never needs admin access.
 - **Check the setup before each review.** Before issuing a session, the proxy confirms the base branch has the required rules and `CODEOWNERS` entries. If anything is missing, it refuses to start and says what to fix. The script and the proxy should share one list of required settings, so they cannot disagree.
 
 ## Open questions
