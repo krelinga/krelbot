@@ -2,9 +2,8 @@
 #
 # Usage: start-container.sh CHECKOUT NAME
 #
-# Turns CHECKOUT into two: one for the dev container, which it starts, and one for
-# Claude Code to read. Both have the same path, one in the container and the other on
-# the runner. NAME is the directory's name, which the container may use in that path.
+# Copies CHECKOUT, once for the dev container, which it starts, and once for Claude
+# Code to read. Both have the same path, one in the container and the other on the runner. NAME is the directory's name, which the container may use in that path.
 #
 # The dev container's config comes from the pull request, and can ask for anything.
 . "$(dirname "$0")/lib.sh"
@@ -12,17 +11,18 @@ here=$(cd "$(dirname "$0")" && pwd)
 checkout=$1 name=$2
 
 because 'The checkout failed.'
-# Git must not run in the container's checkout once the container has started, because
-# code in there could change its git config, which can run commands.
+# Once a container has started, code in it can change its checkout. So nothing here may
+# read a config from there or run git there: both can run commands. This copy never
+# gets into a container. Moving it also keeps the checkout action's cleanup, which runs
+# git, away from it.
+mkdir "$state/original"
+mv "$checkout" "$state/original/$name"
+checkout=$state/original/$name
 mkdir "$state/reader"
 cp -R "$checkout/.git" "$state/reader/.git"
 # A link could lead out of the checkout, so each becomes a file with the link's target.
 git -C "$state/reader" config core.symlinks false
 GIT_LFS_SKIP_SMUDGE=1 git -C "$state/reader" reset -q --hard
-# Moving it also keeps the checkout action's cleanup, which runs git, away from it.
-mkdir "$state/container"
-mv "$checkout" "$state/container/$name"
-checkout=$state/container/$name
 
 [[ -f $checkout/.devcontainer/devcontainer.json || -f $checkout/.devcontainer.json ]] ||
   die 'The repository has no dev container config at .devcontainer/devcontainer.json or .devcontainer.json.'
@@ -34,10 +34,10 @@ npm install --silent --no-fund --no-audit --prefix "$state/cli" "@devcontainers/
 # Many containers run as root, who does not own the checkout. Git would refuse to work
 # there without this setting.
 devcontainer() {
-  local command=$1
-  shift
+  local command=$1 folder=$2
+  shift 2
   env -i PATH="$PATH" HOME="$HOME" USER="$USER" LANG=C.UTF-8 \
-    "$state/cli/node_modules/.bin/devcontainer" "$command" --workspace-folder "$checkout" \
+    "$state/cli/node_modules/.bin/devcontainer" "$command" --workspace-folder "$folder" \
     --remote-env GIT_CONFIG_COUNT=1 --remote-env GIT_CONFIG_KEY_0=safe.directory \
     --remote-env "GIT_CONFIG_VALUE_0=*" "$@"
 }
@@ -46,11 +46,16 @@ because 'The dev container did not start, or its setup commands failed.'
 # Nothing that the container prints may be taken for a command to the runner.
 resume=$(uuidgen)
 echo "::stop-commands::$resume"
-start() { devcontainer up "$@" >"$state/up.json" && jq -e '.outcome == "success"' "$state/up.json" >/dev/null; }
+start() {
+  mkdir -p "$state/container/$1" && cp -a "$checkout" "$state/container/$1" &&
+    devcontainer up "$state/container/$1/$name" >"$state/up.json" &&
+    jq -e '.outcome == "success"' "$state/up.json" >/dev/null
+}
+remove_containers() { docker ps -aq | xargs -r docker rm -f >/dev/null; }
 # Setup downloads a lot, and any of it can fail for a moment. The second try gets a new
-# container, because it would not repeat the setup commands in the old one.
+# container and a new checkout.
 status=0
-start || start --remove-existing-container || status=$?
+start first || { remove_containers && start second; } || status=$?
 echo "::$resume::"
 ((status == 0)) || exit 1
 container=$(jq -er .containerId "$state/up.json")
@@ -61,7 +66,7 @@ echo "Started $container, user $user, folder $folder"
 because 'The shell of the dev container could not be set up.'
 # The variables that a shell gets there, including those from the config and from the
 # user's profile. Each command could work them out again, but that takes a second.
-devcontainer exec cat /proc/self/environ >"$state/environ"
+devcontainer exec "$checkout" --container-id "$container" cat /proc/self/environ >"$state/environ"
 
 because 'Claude Code could not be given access to the dev container.'
 sudo useradd --create-home --shell /bin/bash "$CLAUDE_USER"
@@ -76,8 +81,15 @@ echo "$CLAUDE_USER ALL=(root) NOPASSWD: $ROOT_FILES/run-in-container" |
 # Claude Code reads its own checkout at the path that the container's has.
 [[ $folder =~ ^(/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$ ]] ||
   die "The dev container puts the repository in a directory that krelbot cannot use: it has unusual characters in its name, or is the root directory."
-! sudo test -e "$folder" -o -L "$folder" ||
-  die "The dev container puts the repository in $folder. Krelbot needs that path on the runner too, where it already exists."
+# The pull request's files must not end up where a program on the runner looks for its
+# settings. So the path has to be in a directory that the runner does not have.
+case $folder in
+  /usr/src/*) new=$folder ;;
+  /home/*) new=$(cut -d/ -f1-3 <<<"$folder") ;;
+  *) new=$(cut -d/ -f1-2 <<<"$folder") ;;
+esac
+! sudo test -e "$new" -o -L "$new" ||
+  die "The dev container puts the repository in $folder. Krelbot needs that path on the runner too, where $new already exists."
 because "The dev container puts the repository in $folder. Krelbot needs that path on the runner too, and could not use it."
 sudo mkdir -p "$(dirname "$folder")"
 sudo mv "$state/reader" "$folder"
@@ -86,7 +98,4 @@ sudo -n -u "$CLAUDE_USER" test -r "$folder/.git/HEAD"
 
 # Test this now, so that a broken container is not taken for a problem with Claude Code.
 because 'Commands do not run in the dev container. It needs bash.'
-status=0
-# shellcheck disable=SC2016 # The container's shell expands this.
-answer=$(sudo -n -u "$CLAUDE_USER" "$SHELL_WRAPPER" 'pwd; echo "$((6 * 7))"; exit 3') || status=$?
-[[ $answer == "$folder"$'\n42' && $status == 3 ]] || { printf 'Got status %s and: %s\n' "$status" "$answer"; exit 1; }
+container_works "$folder"

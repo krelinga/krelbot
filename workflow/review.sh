@@ -14,6 +14,10 @@ if ! "$(dirname "$0")/../review/review.sh" "$(<"$state/folder")" "$(jq -r .base 
   [[ -z $reason ]] || because "$reason"
   exit 1
 fi
+# Without the container, the reviewer could only read.
+because 'The dev container stopped working during the review.'
+container_works "$(<"$state/folder")"
+because 'The result of the review could not be read.'
 jq --arg version "$(claude --version)" '.checked += "\n\nReviewed with \($version)."' \
   "$state/out/review.json" >"$state/finished.json"
 mv "$state/finished.json" "$state/review.json"

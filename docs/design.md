@@ -241,7 +241,7 @@ The proxy is a TypeScript Cloudflare Worker with SQLite-backed Durable Objects, 
 - **Sessions are isolated.** Each run gets its own Durable Object, holding its PR, commit, expiry and request count.
 - **Secrets are few.** The Claude token is stored as a Worker secret, and so is the GitHub refresh token that starts `krelbot`’s login. GitHub accepts that one once; the Durable Object holds the tokens that follow. Setting a new one logs `krelbot` in again. The app’s client secret is not needed, because `krelbot` authorizes the app through device flow, and [those tokens refresh without it](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens).
 
-The [free plan includes these Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) but allows only 10 ms of CPU time per request. The proxy therefore passes response streams through without parsing them. In [milestone 4](milestone-4.md#what-the-tests-showed), model calls took 1–4 ms, but approvals took 6–11 ms. Cloudflare did not stop any, but that is over the limit, so the proxy should move to the paid plan, which starts at $5 a month.
+The proxy runs on Cloudflare’s [paid plan](https://developers.cloudflare.com/workers/platform/pricing/), which starts at $5 a month and allows 30 seconds of CPU time per request. The free plan allows 10 ms. The proxy was built to fit that, so it passes response streams through without parsing them. In [milestone 4](milestone-4.md#what-the-tests-showed), model calls took 1–4 ms, but approvals took 6–11 ms.
 
 Logs record the repository, PR, run and request count, but not prompts or code.
 

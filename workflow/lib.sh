@@ -21,7 +21,15 @@ die() { because "$1"; printf '::error::%s\n' "$1"; exit 1; }
 call_proxy() {
   local identity
   identity=$(curl -sSf --retry 3 -H @<(printf 'Authorization: Bearer %s' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN") \
-    "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=krelbot-proxy" | jq -r .value)
+    "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=krelbot-proxy" | jq -er .value) || return
   curl -sS -o "$3" -w '%{http_code}' -X POST "$PROXY$1" \
     -H @<(printf 'Authorization: Bearer %s' "$identity") -H 'Content-Type: application/json' --data-binary @"$2"
+}
+
+# container_works FOLDER : whether Claude Code's user can run a command in the dev container.
+container_works() {
+  local answer status=0
+  # shellcheck disable=SC2016 # The container's shell expands this.
+  answer=$(sudo -n -u "$CLAUDE_USER" "$SHELL_WRAPPER" 'pwd; echo "$((6 * 7))"; exit 3') || status=$?
+  [[ $answer == "$1"$'\n42' && $status == 3 ]] || { printf 'Got status %s and: %s\n' "$status" "$answer"; return 1; }
 }

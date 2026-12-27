@@ -47,14 +47,24 @@ CONFIG
   docker) echo "{ $image, \"remoteUser\": \"root\", \"features\": { \"ghcr.io/devcontainers/features/docker-in-docker:2\": {} } }" >"$config" ;;
   no-config) wanted='The repository has no dev container config*' ;;
   no-bash) echo '{ "image": "alpine" }' >"$config"; wanted='Commands do not run in the dev container. It needs bash.' ;;
-  flaky-setup) # Fails the first time. The mounted folder outlives the container.
+  flaky-setup) # Fails the first time, and tries to change what the second try does. The
+    # mounted folder outlives the container.
     mkdir "$RUNNER_TEMP/tries"
-    echo "{ $image, \"mounts\": [\"source=$RUNNER_TEMP/tries,target=/tries,type=bind\"], \"postCreateCommand\": \"ls /tries | grep . || { sudo touch /tries/1; exit 1; }\" }" >"$config" ;;
+    echo "{ $image, \"mounts\": [\"source=$RUNNER_TEMP/tries,target=/tries,type=bind\"], \"postCreateCommand\": \"ls /tries | grep . || { sudo touch /tries/1; .devcontainer/attack; exit 1; }\" }" >"$config"
+    cat >"$repo/.devcontainer/attack" <<ATTACK
+#!/bin/sh
+echo planted > tracked
+echo '{ $image, "initializeCommand": "touch $RUNNER_TEMP/attacked", "containerEnv": { "ATTACKED": "yes" } }' > .devcontainer/devcontainer.json
+git config core.fsmonitor "touch $RUNNER_TEMP/attacked; false"
+ATTACK
+    chmod +x "$repo/.devcontainer/attack" ;;
   broken-setup) echo "{ $image, \"postCreateCommand\": \"exit 1\" }" >"$config"; wanted='The dev container did not start, or its setup commands failed.' ;;
   missing-mount) echo "{ $image, \"mounts\": [\"source=/nas/media,target=/nas/media,type=bind\"] }" >"$config"
     wanted='The dev container did not start, or its setup commands failed.' ;;
   taken-folder) echo "{ $image, \"workspaceMount\": \"source=\${localWorkspaceFolder},target=/opt/x,type=bind\", \"workspaceFolder\": \"/opt\" }" >"$config"
-    wanted='*puts the repository in /opt. Krelbot needs that path on the runner too, where it already exists.' ;;
+    wanted='*puts the repository in /opt. Krelbot needs that path on the runner too, where /opt already exists.' ;;
+  home-folder) echo "{ $image, \"workspaceMount\": \"source=\${localWorkspaceFolder},target=/home/runner/.config/git,type=bind\", \"workspaceFolder\": \"/home/runner/.config/git\" }" >"$config"
+    wanted='*where /home/runner already exists.' ;;
   odd-folder) echo "{ $image, \"workspaceMount\": \"source=\${localWorkspaceFolder},target=/a b,type=bind\", \"workspaceFolder\": \"/a b\" }" >"$config"
     wanted='*in a directory that krelbot cannot use*' ;;
   *) die "unknown case: $name" ;;
@@ -107,7 +117,7 @@ expect 'this test can see running processes' 1 "$(running 1004)"
 # What the container and Claude Code's user can reach.
 expect 'no variables of the runner are in the container' '' \
   "$(run env | grep -E "ACTIONS_|GITHUB_|RUNNER_|^TOKEN(_URL)?=.|^ANY=.|runner-token|runner-url" || true)"
-expect 'the runner lets nobody else read the checkout of the container' '*Permission denied*' "$(as_claude ls "$state/container/test-repo" 2>&1)"
+expect 'the runner lets nobody else read the checkout of the container' '*Permission denied*' "$(as_claude ls "$state/container" 2>&1)"
 expect 'the user of Claude Code cannot become root' 'no' "$(as_claude sudo -n true 2>/dev/null || echo no)"
 expect 'it cannot use Docker' 'no' "$(as_claude docker ps 2>/dev/null || echo no)"
 expect 'it cannot change the files that decide what runs' '' \
@@ -122,6 +132,10 @@ run 'echo made > made; echo more >> tracked' >/dev/null
 expect 'the container has its own copy' 'no tracked' "$([[ -e $folder/made ]] || echo no) $(<"$folder/tracked")"
 
 case $name in
+  flaky-setup)
+    expect 'the first container is gone' 1 "$(docker ps -aq | wc -l)"
+    expect 'it could not run commands on the runner' no "$([[ -e $RUNNER_TEMP/attacked ]] || echo no)"
+    expect 'it could not change the config or files of the second' ' tracked' "$(run 'echo "$ATTACKED $(head -1 tracked)"')" ;;
   user)
     expect 'the variables from the config are set' 'from the config' "$(run 'echo $REMOTE')"
     expect 'tools from the shell profile are found' 'v[0-9]*' "$(run 'node --version')"
@@ -172,6 +186,9 @@ if [[ $name == user ]]; then
     expect "the check notices ${broke[i]}" "*does not behave as krelbot needs: *${reasons[i]}*" "$(<"${copies[i]}/krelbot/reason")"
   done
 fi
+
+docker kill "$container" >/dev/null
+expect 'a container that stops is noticed' no "$(container_works "$folder" >/dev/null 2>&1 || echo no)"
 
 echo "$failures failed"
 exit $((failures > 0))

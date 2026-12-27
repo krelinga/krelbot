@@ -15,6 +15,7 @@ jobs:
         with:
           persist-credentials: false
       - run: review/test.sh
+      - run: workflow/test-post.sh
       - run: npm ci && npx tsc && npm test
         working-directory: proxy
 
@@ -24,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [user, root, compose, docker, no-config, no-bash, flaky-setup, broken-setup, missing-mount, taken-folder, odd-folder]
+        case: [user, root, compose, docker, no-config, no-bash, flaky-setup, broken-setup, missing-mount, taken-folder, home-folder, odd-folder]
     env:
       CLAUDE_CODE_VERSION: ""
       DEVCONTAINER_CLI_VERSION: 0.93.0

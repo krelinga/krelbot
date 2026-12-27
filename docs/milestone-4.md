@@ -125,7 +125,7 @@ The check says nothing about how good the reviews are. Each review names the Cla
 
 ### Two checkouts
 
-- **The runner never runs git in the container's checkout.** The pull request's code could change that checkout's git config, which can run commands.
+- **The runner never runs git in the container's checkout, or reads the dev container config from it.** Code in the container could change either one, and both can run commands on the runner. The runner keeps a copy that no container gets.
 - **The diff comes from the runner.** Code in the container could replace `git` there and show the reviewer a harmless change. It also ignores settings in the pull request's `.gitattributes` and `.gitmodules` that could hide a change.
 - **Both checkouts use the same path,** so that a path works in both the file tools and the shell. The runner's copy has no symbolic links.
 - **Every command starts in the project directory,** because Claude Code can no longer track `cd`. It has a setting for this, `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR`.
@@ -155,9 +155,9 @@ A repository adds one short file that calls `krelinga/krelbot/.github/workflows/
 1. Starts a session with the proxy, which returns the commit and base to review.
 2. Checks out that commit twice, without leaving the `GITHUB_TOKEN` in the git config.
 3. Installs Claude Code.
-4. Builds and starts the dev container, and runs its setup commands. If that fails, it tries once more with a new container, because setup downloads a lot. One of the test reviews failed because of a download. The `devcontainer` CLI gets a clean environment, because a config can copy the runner's variables into the container, including those for requesting identity tokens.
+4. Builds and starts the dev container, and runs its setup commands. If that fails, it tries once more with a new container and a new checkout, because setup downloads a lot. One of the test reviews failed because of a download. The `devcontainer` CLI gets a clean environment, because a config can copy the runner's variables into the container, including those for requesting identity tokens.
 5. Checks how Claude Code behaves, and runs `review.sh`.
-6. Posts the review. If an earlier step failed, it posts a comment saying so instead, whenever the proxy gave it a session.
+6. Posts the review. If an earlier step failed, or the container stopped working during the review, it posts a comment saying so instead, whenever the proxy gave it a session.
 
 Each step gets its own time limit, which together must fit within the session's 60 minutes. A newer request for the same pull request cancels the older run.
 
@@ -203,17 +203,17 @@ Two sets of tests ran on December 27, 2026, with Claude Code 2.1.358. `workflow/
 | Setup that changes a tracked file does not stop the review | [Yes](https://github.com/krelinga/krelbot-sandbox/pull/9) |
 | Ten posted reviews stay within 10 ms of CPU time, and average 7 ms or less | **No.** They averaged 7.4 ms, and took up to 11. See below |
 
-**CPU time.** Approvals make the most calls to GitHub, and the eight measured took 6 to 11 ms, 8.3 on average. The two comments took 4 ms, and starting a session 2 to 9. Cloudflare let all of them finish, but the free plan promises only 10 ms. If it stops an approval halfway, the check is left in progress, so nothing merges, and `krelbot` has to be requested again. By this plan's own test, the proxy should move to the paid plan, which costs $5 a month.
+**CPU time.** Approvals make the most calls to GitHub, and the eight measured took 6 to 11 ms, 8.3 on average. The two comments took 4 ms, and starting a session 2 to 9. Cloudflare let all of them finish, but the free plan promises only 10 ms. If it stops an approval halfway, the check is left in progress, so nothing merges, and `krelbot` has to be requested again. By this plan's own test, that was too close, so the owner moved the proxy to the paid plan the same day. It costs $5 a month and allows 30 seconds.
 
 **Verdicts can differ.** krelbot reviewed the pull request that copies the identity token variables twice, on the same commit. Both reviews reported it, but one called it blocking and the other minor, because the container had got only empty values.
 
 Also settled:
 
-- **Time.** Reviews of these small pull requests took about 1.5 to 3.5 minutes in all: 1 to 2.5 to start the container, about 20 seconds to install Claude Code, and 6 to 36 for the review itself. Passing a command to the container takes about 60 ms, and the check before the review about a second.
+- **Time.** Reviews of these small pull requests took about 1.5 to 4 minutes in all: 1 to 3 to start the container, about 20 seconds to install Claude Code, and 6 to 36 for the review itself. Passing a command to the container takes about 60 ms, and the check before the review about a second.
 - **The wrapper works** with single containers and Docker Compose, including time limits, large output, and tools that only the shell's profile provides.
 - **The user with no privileges** can run Claude Code and read the checkout, and cannot use `sudo`, Docker, or the container's checkout.
 - **GitHub names the workflow** `...review.yml@refs/tags/NAME` in its identity token, as the proxy expects.
-- **A path that krelbot cannot use** stops the review with a comment, and so does a container that does not start.
+- **A path that krelbot cannot use** stops the review with a comment, and so does a container that does not start. The path has to be in a directory that the runner does not have, such as `/workspaces`, because the pull request's files must not end up where a program on the runner looks for its settings.
 - **A newer request replaces the older run.** If the older run posts its review at that very moment, GitHub counts the new request as answered, and the new run ends without a review. The review that was posted says which commit it covers.
 
 Limits found on the way:
