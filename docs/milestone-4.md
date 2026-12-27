@@ -6,11 +6,11 @@ Dec 27, 2026. Nothing here is built yet.
 
 ## Summary
 
-A pull request's dev container config can run commands on the runner, and its code can tamper with its own review. The runner is a virtual machine that GitHub discards after the job, and it never holds the real Claude and GitHub credentials. What is at stake is mostly the review itself, so the question is how well to protect that.
+A pull request's dev container config can run commands on the runner, and its code can tamper with its own review. The runner is a virtual machine that GitHub discards after the job, and it never holds the owner's Claude token or `krelbot`'s GitHub login. What is at stake is mostly the review itself, so the question is how well to protect that.
 
 The proposal is to **keep the workflow as one job, and to move Claude Code out of the dev container**:
 
-1. **Run Claude Code on the runner, as a user with no privileges, and only its shell commands in the dev container.** Code in an ordinary container then cannot reach the reviewer, its session token or its findings.
+1. **Run Claude Code on the runner, as a user with no privileges, and only its shell commands in the dev container.** As long as the pull request's config leaves the container ordinary, code in it cannot reach the reviewer, its session token or its findings.
 2. **Use the pull request's own dev container config, whatever it asks for,** including Docker-in-Docker. Such a config can take over the runner and fake its own review, and that risk is accepted.
 3. **Review only pull requests that target the default branch.**
 4. **Do not split the workflow into jobs.** That would not stop a faked review.
@@ -41,17 +41,17 @@ A split would also cost a safe way to hand over the session token, since GitHub 
 Several of the repositories that krelbot is for use Docker-in-Docker, which needs a privileged container. Code in such a container can take over the runner. So can a pull request that changes the dev container config, for example by adding an `initializeCommand`, which runs on the runner. Code that controls the runner could then:
 
 - Fake the review of its own pull request, including an approval and a passing check
-- Use up the run's capped model calls
+- Use the session token, here or elsewhere, until its 60 minutes or 200 model calls run out. The calls are not limited in size, so that could be a large share of the subscription's allowance.
 - Request identity tokens for any other service that trusts the repository
+- Use the job's own `GITHUB_TOKEN`, which can only read this repository
 
-It cannot post to other pull requests or get the real Claude and GitHub credentials, which never leave the proxy. Nothing it does to the runner outlives the job.
+It cannot get the owner's Claude token or `krelbot`'s GitHub login, which never leave the proxy, and it cannot review other pull requests. A faked check would also count for another pull request with the same latest commit, but that one still needs its own approval. The workflow accepts no secrets, and repositories must not pass it any with `secrets: inherit`.
 
-This is accepted because only the owner and the owner's agents can open pull requests that krelbot reviews. The likelier dangers are a mistake or a bad dependency, and a bad dependency would have to target krelbot to fake a review.
+This is accepted because only accounts that can push to the repository can open pull requests that krelbot reviews. Today, those are the owner and the owner's agents. **Reconsider it before adding other collaborators.** The likelier dangers are a mistake or a bad dependency, and a bad dependency would have to target krelbot to fake a review.
 
-Two rules limit what a faked approval is worth:
+**Changes to the dev container config need the owner's review,** through `CODEOWNERS`. So a pull request that uses its config to fake an approval still cannot merge without the owner. If `initializeCommand` runs a script stored elsewhere, that script needs a code owner too. This does not help where the container is already privileged, because code there needs no config change.
 
-- **Changes to the dev container config need the owner's review,** through `CODEOWNERS`. A pull request that uses its config to fake an approval still cannot merge without the owner. If `initializeCommand` runs a script stored elsewhere, that script needs a code owner too.
-- **Where a faked approval would do real harm, the repository should also require a human approval.** That matters most where the container is already privileged, because code there needs no config change.
+**Where a faked approval would do real harm, make the owner the code owner of every file.** Requiring one approval is not enough, because the faked one counts. This works only once author agents have their own account, since the owner cannot approve pull requests opened from the owner's account.
 
 ## Where everything runs
 
@@ -62,15 +62,17 @@ Two rules limit what a faked approval is worth:
 | The diff, and the checkout that Claude Code reads | Runner | No | Yes |
 | Shell commands, builds and tests, with their own checkout | Dev container | Yes | Yes |
 
+"Ordinary" means that neither the config nor its features give the container control of the runner, and that there is no `initializeCommand`. The separation guards against mistakes and bad dependencies, not against an author who sets out to get around it.
+
 ### The dev container config
 
-The workflow uses the config in the pull request, as any developer who checks it out would. Changes to the dev container are therefore tested like any others, and every feature of the `devcontainer` CLI can be used, including Docker Compose.
+The workflow uses the config in the pull request, as any developer who checks it out would. Changes to the dev container are therefore tested like any others, and every feature of the `devcontainer` CLI can be used, including Docker Compose. An `initializeCommand` runs on the runner before the review, so it could change anything there, including the scripts.
 
 ### The target branch
 
 The proxy refuses to start a session unless the pull request targets the default branch. Two things depend on the target, and its author chooses it:
 
-- **The base branch's `CLAUDE.md`,** which guides the reviewer. An author could target a branch with misleading guidance, get an approval, and then change the target to `main`.
+- **The base branch's `CLAUDE.md`,** which guides the reviewer. `review.sh` reads it from the base commit that the proxy returns. An author could target a branch with misleading guidance, get an approval, and then change the target to `main`.
 - **What was reviewed.** The `krelbot/review` check belongs to a commit, and does not change when the target does.
 
 The cost is that a stacked pull request is reviewed only once it targets the default branch. Without a session, krelbot cannot post a comment, so the author sees only a failed run whose log gives the reason.
@@ -109,7 +111,7 @@ This also settles an open question: setup that changes tracked files no longer s
 - **Leaks.** The container still has internet access.
 - **Code that takes over the runner,** as described above, or through a flaw in Docker or Linux.
 
-So the design's rule stays: a krelbot approval is not a defense against a malicious collaborator. In an ordinary container, a compromised dependency can no longer reach the review.
+So the design's rule stays: a krelbot approval is not a defense against a malicious collaborator. In an ordinary container, a compromised dependency can no longer reach the review directly.
 
 ## The workflow
 
@@ -161,7 +163,7 @@ Each step is its own pull request.
 
 ## Still to be proven
 
-- The wrapper works with a real container, including time limits, large output and tools that the container's shell setup provides.
+- The wrapper works with a real container, including one started by Docker Compose, and including time limits, large output and tools that the container's shell setup provides.
 - Reviews are as good with two checkouts as with one.
 - Claude Code works as a user with no privileges, can use git in a checkout it does not own, and can still read its own saved output when other reads are blocked.
 - GitHub's identity token names the workflow as `...review.yml@refs/tags/v1`, which is what the proxy expects.
@@ -174,7 +176,7 @@ If this is accepted, these parts of [design.md](design.md) change:
 - The architecture diagram, the summary, the goals and the review workflow, which all put Claude Code in the container
 - "Starting a session", which gains the rule about the default branch
 - "Permission checks", whose reasons no longer hold: the container's limits, the non-root rule, and never running a review where there is something to protect
-- The security table, and the milestone 4 entry in the build plan, which says to split the workflow. So does [milestone 3](milestone-3.md).
+- The security table, the advice to require a human approval, and the milestone 4 entry in the build plan, which says to split the workflow. So does [milestone 3](milestone-3.md).
 
 ## Decisions
 
