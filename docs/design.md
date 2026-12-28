@@ -285,6 +285,7 @@ The riskiest assumptions come first, and each milestone ends with something that
 3. **Build the proxy ([done](milestone-3.md)).** Extend the Worker with sessions, identity checks, review posting and [a check](#tying-an-approval-to-a-commit), and deploy it to Cloudflare. Done when a full review through the deployed Worker stays within the plan’s CPU limit, and requests with a wrong workflow, owner, PR or expired token are all refused in tests.
 4. **Connect the workflow ([done](milestone-4.md)).** Use this repository as the first one reviewed. Done when requesting `krelbot` here produces a real review, with builds and tests run in the dev container.
 5. **Make setup repeatable ([done](milestone-5.md)),** with a script, [a guide](setup.md) and a demo repository.
+6. **Work on issues ([proposed](milestone-6.md)).** Assigning an issue to `krelbot` starts an agent that works on it, under its own GitHub identity.
 
 ## Follow-ups
 
