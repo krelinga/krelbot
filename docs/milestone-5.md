@@ -1,6 +1,6 @@
 # Milestone 5: a setup script, a demo and a second repository
 
-Dec 28, 2026. In progress. [What was decided](#what-was-decided) lists the choices the owner has made.
+Done on December 28, 2026. [What was decided](#what-was-decided) lists the choices the owner has made.
 
 **Goal:** the owner can add krelbot to a repository by following a short guide, without knowing how krelbot works.
 
@@ -8,7 +8,7 @@ Dec 28, 2026. In progress. [What was decided](#what-was-decided) lists the choic
 
 1. **Write a setup script.** Most of what makes krelbot safe is in GitHub's settings, not in files, so an example to copy is not enough.
 2. **Set up a demo repository with it,** `krelbot-demo`. It shows what a finished setup looks like, and that the script leaves nothing out.
-3. **Set up a repository that is in real use,** `linear-todoist-sync`. The demo is built to work, so it cannot show what goes wrong elsewhere.
+3. **Use krelbot in a repository that is in real use.** The demo is built to work, so it cannot show what goes wrong elsewhere. That repository is this one.
 4. **Write the guide** in this repository, and link to it from the demo.
 
 ## What setup involves
@@ -72,14 +72,11 @@ It holds:
 
 **It cannot show code owner review working yet.** GitHub [does not ask for it](milestone-4.md#setting-up-this-repository) on the owner's own pull requests. The guide has to say so.
 
-## A repository in real use: `linear-todoist-sync`
+## A repository in real use: this one
 
-- **It is a standard project:** TypeScript with a test suite, a linter and a type check, and a dev container with no special setup.
-- **Its dev container has Docker-in-Docker,** as 22 of the owner's repositories do. It also installs Claude Code itself, which no review has met yet.
-- **Nothing tests its pull requests today.** Its only workflow makes releases, so krelbot would be the first to run the tests on a change before it is merged.
-- **Nothing has to change first.** It has no rulesets and no `CODEOWNERS`, and its `CLAUDE.md` says nothing about reviews. Its release workflow pushes only a tag, which the rulesets allow.
+The plan was to set up `linear-todoist-sync` by following only the guide. While the script was being written, this repository turned out to test the important part already: krelbot reviews every pull request here, and the changes and the findings are real. So the owner decided to count it instead.
 
-**What it will not show:** its pull requests come from the owner's account, as they do here. So code owner review protects nothing there until author agents have [their own account](https://github.com/krelinga/krelbot/issues/12), and krelbot's approval is enough to merge. Its container also has full control of the runner, through Docker-in-Docker, so a pull request could [fake that approval](milestone-4.md#the-accepted-risk). The owner has accepted that risk.
+**What that leaves untested:** nobody has followed the guide in a repository that was not made for krelbot. This one was connected by hand, before there was a script, and the agent that worked here also wrote the instructions. The risk is small. The rulesets come last, so a setup that fails blocks nothing, and what goes wrong in the next repository can be fixed in the guide or the script then.
 
 ## The guide
 
@@ -98,15 +95,17 @@ Each step is its own pull request in this repository, except where another one i
 1. **Write the script,** with offline tests against a stand-in for GitHub, as the proxy has. Then try it on the sandbox. Done: it is in `setup/`.
 2. **Create [`krelbot-demo`](https://github.com/krelinga/krelbot-demo)** with the script, and its example pull requests. Done.
 3. **Write [the guide](setup.md).** Done.
-4. **Set up `linear-todoist-sync`** by following only the guide.
+4. **Use krelbot in this repository.** Done.
 
 **Done when:**
 
-- `krelbot-demo` was set up from nothing with the script and the two manual steps.
-- Running the script again on a finished repository changes nothing.
-- The script notices and offers to repair a ruleset that was turned off, and a workflow file that was changed.
-- `linear-todoist-sync` was set up by following the guide, and every gap that showed up is fixed in the guide or the script.
-- An author agent there took a real change from the first request to krelbot's approval without help, using only the instructions in the repository.
+| Done when | Result |
+| --- | --- |
+| `krelbot-demo` was set up from nothing with the script and the two manual steps | Yes |
+| Running the script again on a finished repository changes nothing | Yes, in this repository, the demo and the sandbox |
+| The script notices and offers to repair a ruleset that was turned off, and a workflow file that was changed | Yes, both in the sandbox |
+| krelbot is used in a repository in real use, and every gap that showed up is fixed | Yes, except for those that have [issues of their own](#what-comes-later) |
+| An author agent took a real change from the first request to krelbot's approval, using only the instructions in the repository | Yes: [the script](https://github.com/krelinga/krelbot/pull/22) after four reviews, and [the guide](https://github.com/krelinga/krelbot/pull/25) after one |
 
 ## What the tests showed
 
@@ -122,14 +121,23 @@ On the same day, [krelbot-demo](https://github.com/krelinga/krelbot-demo) was cr
 - **The examples show each kind of answer:** [an approval](https://github.com/krelinga/krelbot-demo/pull/2), [a request for changes](https://github.com/krelinga/krelbot-demo/pull/3) for a function that broke its own promise, and [a comment](https://github.com/krelinga/krelbot-demo/pull/4) on a stacked pull request. Reviews took one and a half to three minutes.
 - **Two things were wrong in the script.** It listed the owner's steps in an order that would have failed, and it did not notice that the dev container lacks `gh`, which agents need to request krelbot.
 
+In this repository, krelbot reviewed the script four times. It approved each time, with nine minor findings. All of them were right, and two mattered: the script could have locked a repository, and could have changed a file outside it.
+
 ## Still to be proven
 
-- **krelbot can review `linear-todoist-sync`.** Its dev container does not install the project's packages, so each review has to do that first.
+- **The guide is enough** for a repository that was not made for krelbot.
 - **The owner's GitHub plan includes rulesets for private repositories.** GitHub answered a question about them without complaint, but none has been created. This milestone does not depend on it, because all of its repositories are public.
+
+## What comes later
+
+- [Give author agents `gh` and a login in their dev containers](https://github.com/krelinga/krelbot/issues/26), and [their own GitHub identity](https://github.com/krelinga/krelbot/issues/12). Both belong to the next phase, which is about agents.
+- [Confirm that code owner review works](https://github.com/krelinga/krelbot/issues/20), once agents have that identity.
+- [Read replies to krelbot's comments, and check earlier findings first](https://github.com/krelinga/krelbot/issues/23).
+- [Accept krelbot's invitation in the setup script](https://github.com/krelinga/krelbot/issues/24).
 
 ## What was decided
 
-- **The repository in real use** is `linear-todoist-sync`.
+- **The repository in real use** is this one, not `linear-todoist-sync` as first planned.
 - **Accepting the invitation** stays manual for now. Doing it in the script is [an issue of its own](https://github.com/krelinga/krelbot/issues/24), because it is not critical.
 - **An author agent stops after five rounds** by default. The number is in each repository's own instructions.
 - **The demo** is called `krelbot-demo`, and is public.

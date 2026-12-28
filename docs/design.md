@@ -284,7 +284,7 @@ The riskiest assumptions come first, and each milestone ends with something that
 2. **Prove the review locally (done, [with limits](milestone-2.md)).** Run Claude Code in a dev container against saved PRs, some with known bugs, through a minimal Worker that swaps the token. Done when a full review streams through the Worker, the output is valid JSON, and the known bugs are found without excessive false alarms.
 3. **Build the proxy ([done](milestone-3.md)).** Extend the Worker with sessions, identity checks, review posting and [a check](#tying-an-approval-to-a-commit), and deploy it to Cloudflare. Done when a full review through the deployed Worker stays within the plan’s CPU limit, and requests with a wrong workflow, owner, PR or expired token are all refused in tests.
 4. **Connect the workflow ([done](milestone-4.md)).** Use this repository as the first one reviewed. Done when requesting `krelbot` here produces a real review, with builds and tests run in the dev container.
-5. **Add a second repository ([proposal](milestone-5.md))** and write the setup guide. Done when a repository in real use was set up by following only the guide.
+5. **Make setup repeatable ([done](milestone-5.md)),** with a script, [a guide](setup.md) and a demo repository.
 
 ## Follow-ups
 
