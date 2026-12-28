@@ -68,7 +68,7 @@ export async function setUp(repository: string, tools: Tools): Promise<boolean> 
     if (works) say(`ok       ${REVIEWER} has approved a pull request here`);
     else left.push(`Give the app access to the repository, under "Repository access": ${APP_SETTINGS}`);
     if (!works && filesReady) left.push(`Request ${REVIEWER} on any pull request to ${branch}, to show that it works here`);
-    await setRulesets(joined && filesReady && works);
+    await setRulesets(joined && works, filesReady);
 
     if (left.length) say(["", "Left to do:", ...left.map((item, index) => `${index + 1}. ${item}`)].join("\n"));
     if (left.length && !tools.checkOnly) say("\nThen run this script again.");
@@ -115,22 +115,25 @@ export async function setUp(repository: string, tools: Tools): Promise<boolean> 
       });
     }
 
-    async function setRulesets(ready: boolean) {
+    async function setRulesets(krelbotWorks: boolean, filesReady: boolean) {
       const summaries = await github.list(`${api}/rulesets?includes_parents=false`);
       for (const wanted of RULESETS) {
         const summary = summaries.find(({ name, target }) => name === wanted.name && target === wanted.target);
         if (!summary) {
           const what = `Turn on the ruleset "${wanted.name}"`;
-          if (ready) await change(what, describe(wanted), () => github.send("POST", `${api}/rulesets`, wanted).then(() => {}));
+          if (krelbotWorks && filesReady) await change(what, describe(wanted), () => github.send("POST", `${api}/rulesets`, wanted).then(() => {}));
           else say(`later    ${what}, once everything else is done`);
           continue;
         }
         const live: Ruleset = await github.get(`${api}/rulesets/${summary.id}`);
-        const wrong = shortfalls(wanted, live);
+        const wrong = shortfalls(wanted, live, branch);
         if (!wrong.length) say(`ok       The ruleset "${wanted.name}" is on`);
-        else {
+        else if (live.enforcement !== "active" && !krelbotWorks) {
+          // Turning it on is as risky as creating it.
+          say(`later    Repair the ruleset "${wanted.name}", once ${REVIEWER} works here`);
+        } else {
           await change(`Repair the ruleset "${wanted.name}"`, wrong.map((problem) => `- ${problem}`).join("\n"), () =>
-            github.send("PUT", `${api}/rulesets/${summary.id}`, repaired(wanted, live)).then(() => {}));
+            github.send("PUT", `${api}/rulesets/${summary.id}`, repaired(wanted, live, branch)).then(() => {}));
         }
       }
     }

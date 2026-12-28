@@ -93,6 +93,22 @@ test("repairs a ruleset that was turned off, and a workflow file that was change
   assert.equal((await github.run()).finished, true);
 });
 
+test("does not turn a ruleset back on where krelbot may not work", async (t) => {
+  for (const missing of ["collaborator", "approval"]) {
+    const github = await finishedWorld(t);
+    github.rulesets[0].enforcement = "disabled";
+    github.rulesets[1].rules = [];
+    if (missing === "collaborator") github.collaborator = false;
+    else github.approvals = 0;
+    const { finished, output, changes } = await github.run();
+    assert.equal(finished, false, missing);
+    assert.match(output, /later {4}Repair the ruleset "Require krelbot"/, missing);
+    assert.equal(github.rulesets[0].enforcement, "disabled", missing);
+    // One that is on can still be repaired.
+    assert.ok(changes.includes("PUT /rulesets/2") && !changes.includes("PUT /rulesets/1"), missing);
+  }
+});
+
 test("sends a new invitation when the last one has expired", async (t) => {
   const github = world(t);
   github.invitations = [{ id: 7, expired: true, invitee: { login: "krelbot" } }];
@@ -236,20 +252,28 @@ test("finds every way that a ruleset falls short, and keeps what is stricter", (
     parameters(live, "pull_request").required_approving_review_count = 2;
     parameters(live, "pull_request").allowed_merge_methods = ["squash"];
     live.rules.unshift({ type: "required_linear_history" });
-    assert.deepEqual(shortfalls(krelbot, live), []);
+    assert.deepEqual(shortfalls(krelbot, live, "main"), []);
 
     change(live);
-    const found = shortfalls(krelbot, live);
+    const found = shortfalls(krelbot, live, "main");
     assert.equal(found.length, 1, String(problem));
     assert.match(found[0], problem);
-    const fixed = repaired(krelbot, live);
-    assert.deepEqual(shortfalls(krelbot, fixed), [], String(problem));
+    const fixed = repaired(krelbot, live, "main");
+    assert.deepEqual(shortfalls(krelbot, fixed, "main"), [], String(problem));
     assert.deepEqual(parameters(fixed, "pull_request").allowed_merge_methods, ["squash"]);
     assert.ok(fixed.rules.some(({ type }) => type === "required_linear_history"));
     const checks = parameters(live, "required_status_checks").required_status_checks;
     if (checks.includes(other)) assert.deepEqual(parameters(fixed, "required_status_checks").required_status_checks, [other, { context: "krelbot/review", integration_id: 6412986 }]);
   }
+  // It may cover more than the default branch, and a repair keeps that.
+  const covering = (include: string[], exclude: string[] = []) => ({ ...krelbot, conditions: { ref_name: { include, exclude } } });
+  const enough: [string[], string[]][] = [[["~ALL"], ["refs/heads/dependabot/**"]], [["refs/heads/main", "refs/heads/release"], []], [["refs/heads/*"], ["refs/heads/dev"]]];
+  for (const [include, exclude] of enough) assert.deepEqual(shortfalls(krelbot, covering(include, exclude), "main"), []);
+  assert.deepEqual(repaired(krelbot, covering(["refs/heads/release"], ["refs/heads/m*", "refs/heads/dev"]), "main").conditions.ref_name, {
+    include: ["refs/heads/release", "~DEFAULT_BRANCH"],
+    exclude: ["refs/heads/dev"],
+  });
   // The owner may give up the bypass, but not widen it.
-  assert.deepEqual(shortfalls(codeOwner, { ...codeOwner, bypass_actors: [] }), []);
-  assert.deepEqual(repaired(codeOwner, { ...codeOwner, bypass_actors: [admin] }).bypass_actors, codeOwner.bypass_actors);
+  assert.deepEqual(shortfalls(codeOwner, { ...codeOwner, bypass_actors: [] }, "main"), []);
+  assert.deepEqual(repaired(codeOwner, { ...codeOwner, bypass_actors: [admin] }, "main").bypass_actors, codeOwner.bypass_actors);
 });

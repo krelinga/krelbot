@@ -9,6 +9,8 @@
 
    ```sh
    pr=NUMBER
+   # A request does nothing while an earlier one is waiting, so remove that first.
+   gh api --silent -X DELETE "repos/{owner}/{repo}/pulls/$pr/requested_reviewers" -f 'reviewers[]=krelbot'
    gh api --silent -X POST "repos/{owner}/{repo}/pulls/$pr/requested_reviewers" -f 'reviewers[]=krelbot'
    gh event listen --resource "$(gh pr view $pr --json url --jq .url)" --event com.github.pull_request.review.submitted.v1 --timeout 20m
    review=$(gh api "repos/{owner}/{repo}/pulls/$pr/reviews?per_page=100" --jq '[.[] | select(.user.login == "krelbot")] | last | .id')

@@ -120,6 +120,14 @@ Each step is its own pull request in this repository, except where another one i
 - `linear-todoist-sync` was set up by following the guide, and every gap that showed up is fixed in the guide or the script.
 - An author agent there took a real change from the first request to krelbot's approval without help, using only the instructions in the repository.
 
+## What the tests showed
+
+On December 28, 2026, the script set up [krelbot-sandbox](https://github.com/krelinga/krelbot-sandbox), which already had `krelbot` as a collaborator and an old workflow file:
+
+- **Two runs were enough.** The first opened [a pull request](https://github.com/krelinga/krelbot-sandbox/pull/14). After krelbot approved it and it was merged, the second turned on both rulesets. A third found nothing to do.
+- **Drift is repaired.** One ruleset was turned off, given a bypass, and made weaker in two ways. The script named all four problems and fixed them, and kept a setting that was stricter than needed.
+- **krelbot improved the instructions for agents.** It found that they could take an old review for a new one, and that a second request does nothing while the first is still waiting.
+
 ## Still to be proven
 
 - **A token with only `repo:invite` can accept an invitation.** GitHub's documentation says so, but it has not been tried. If it cannot, that step stays manual.
