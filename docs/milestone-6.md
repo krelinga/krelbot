@@ -130,17 +130,22 @@ An app's token lasts [one hour](https://docs.github.com/en/rest/apps/apps#create
 | Risk | What limits it |
 | --- | --- |
 | Code in an ordinary container steals credentials | There are none in it |
-| Code takes over the runner, for example through Docker-in-Docker | [Accepted for reviews](design.md#the-accepted-risk), but the prize is bigger here: the token can push branches, comment, and merge what the rules allow. It cannot change the default branch without krelbot's check and the owner's approval |
+| Code takes over the runner, for example through Docker-in-Docker | [Accepted for reviews](design.md#the-accepted-risk), but the prize is bigger here: the token can push branches, comment, and merge what the rules allow. It can push only to agents' branches, and [cannot merge](#keeping-the-owners-approval-real) |
 | The agent fakes krelbot's approval | The faked review counts, as it does today. The owner's approval is still needed |
-| The proxy is compromised | It could until now not push code. With the new app's key it can, and it can also approve. The owner's approval still stands in the way of the default branch |
+| The proxy is compromised | It could until now not push code. With the new app's key it can, and it can also approve. The same limits on the app still stand in the way of the default branch |
 | The agent runs in circles and uses up the subscription | Five reviews, 1,000 requests and 4 hours. Extra usage stays off, so it cannot cost money |
 | The runner disappears, and the issue stays assigned to `krelbot` | The owner removes `krelbot` and assigns it again. Commits since the last push are lost |
 
-**The owner's approval appears in most rows, so it has to be real.** Until now, code owner review [has done nothing](milestone-4.md#setting-up-this-repository), because every pull request came from the owner's account. So:
+### Keeping the owner's approval real
+
+Most of these rows depend on the owner's approval. Until now, code owner review [has done nothing](milestone-4.md#setting-up-this-repository), because every pull request came from the owner's account. So:
 
 - `CODEOWNERS` gets a line `* @krelinga`, in each repository where agents work. GitHub does not ask for this on the owner's own pull requests, so those merge as before.
 - The owner's bypass of code owner review is removed, as #12 asks.
 - Neither app, nor `krelbot`, is a code owner.
+- **A new ruleset lets only the owner create, change or delete branches,** except for `krelbot/issue-*`. Without it, the app's token could push to a pull request that the owner opened. GitHub does not ask for the owner's approval there, so a faked review would be enough to merge the change. The ruleset covers the default branch too, so only the owner can merge.
+
+The ruleset also stops everything else that pushes branches, such as Dependabot or a workflow that publishes a website. A repository that needs one of these gets an exception for that branch. The setup script looks for them and warns. An exception is safe only for branches from which the owner does not open pull requests. The same goes for `krelbot/issue-*`: the owner must not open a pull request from an agent's branch.
 
 ## What this leaves out
 
@@ -153,11 +158,11 @@ An app's token lasts [one hour](https://docs.github.com/en/rest/apps/apps#create
 
 Each step is its own pull request. The first two can show that the plan does not work, so they come first.
 
-1. **The identity.** The owner creates the app, which cannot be scripted. With its token, try everything in the sandbox by hand: push, open a draft, request `krelbot`, mark it ready, and change assignees. Turn on code owner review for every file, and go through the checklist in [#20](https://github.com/krelinga/krelbot/issues/20).
+1. **The identity.** The owner creates the app, which cannot be scripted. With its token, try everything in the sandbox by hand: push, open a draft, request `krelbot`, mark it ready, and change assignees. Turn on code owner review for every file and the new ruleset, and go through the checklist in [#20](https://github.com/krelinga/krelbot/issues/20).
 2. **The shared checkout.** Claude Code edits a file on the runner, and the container sees it and can change it too. The existing container cases in `workflow/test.sh` cover this without model calls.
 3. **The proxy:** issue sessions and the token endpoint.
 4. **The workflow:** the loop, its prompts, and handing back. Try it in the sandbox.
-5. **The setup script and the guide:** the second workflow file, `CODEOWNERS`, the removed bypass, and access for the second app. Then turn it on in this repository.
+5. **The setup script and the guide:** the second workflow file, `CODEOWNERS`, the new ruleset, the removed bypass, and access for the second app. Then turn it on in this repository.
 
 **Done when:**
 
@@ -167,6 +172,7 @@ Each step is its own pull request. The first two can show that the plan does not
 - [ ] A run that fails, is cancelled or runs out of time hands the issue back.
 - [ ] A comment from a stranger does not reach the agent, and an assignment by someone else starts nothing.
 - [ ] An agent's pull request cannot merge without the owner's approval, and the agent's token can neither change the rulesets nor move `v1`.
+- [ ] The agent's token cannot push to the branch of a pull request that the owner opened, and cannot merge any pull request.
 
 ## Not proven yet
 
@@ -175,6 +181,7 @@ Each step is its own pull request. The first two can show that the plan does not
 - An app can assign and unassign `krelbot`.
 - The identity token's `actor_id` is the person who assigned the issue.
 - GitHub asks the owner for the code owner's review on an app's pull request, and blocks merging without it.
+- The new ruleset stops the app from pushing to other branches and from merging, and the owner can still do both.
 - A continued Claude Code session accepts `--json-schema`. If not, each round starts a new session that reads the branch and the findings.
 - Claude Code's editing tools work with `--restricted`, in a checkout that another user owns.
 - Four hours and 1,000 requests are about right.
