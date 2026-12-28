@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -93,19 +93,18 @@ test("repairs a ruleset that was turned off, and a workflow file that was change
   assert.equal((await github.run()).finished, true);
 });
 
-test("does not turn a ruleset back on where krelbot may not work", async (t) => {
+test("does not repair a ruleset where krelbot may not work", async (t) => {
   for (const missing of ["collaborator", "approval"]) {
     const github = await finishedWorld(t);
     github.rulesets[0].enforcement = "disabled";
     github.rulesets[1].rules = [];
+    const before = structuredClone(github.rulesets);
     if (missing === "collaborator") github.collaborator = false;
     else github.approvals = 0;
-    const { finished, output, changes } = await github.run();
+    const { finished, output } = await github.run();
     assert.equal(finished, false, missing);
     assert.match(output, /later {4}Repair the ruleset "Require krelbot"/, missing);
-    assert.equal(github.rulesets[0].enforcement, "disabled", missing);
-    // One that is on can still be repaired.
-    assert.ok(changes.includes("PUT /rulesets/2") && !changes.includes("PUT /rulesets/1"), missing);
+    assert.deepEqual(github.rulesets, before, missing);
   }
 });
 
@@ -132,6 +131,28 @@ test("says why a repository cannot be set up, and changes nothing", async (t) =>
   const bare = world(t, { "README.md": "No container" });
   await assert.rejects(bare.run(), /no dev container config/);
   assert.deepEqual(bare.changes, []);
+});
+
+test("never writes through a symbolic link", async (t) => {
+  for (const path of [".github/workflows/krelbot.yml", ".github"]) {
+    const github = world(t);
+    const outside = join(github.folder, "outside");
+    mkdirSync(outside);
+    writeFileSync(join(outside, "file"), "precious");
+    github.link(path, path === ".github" ? outside : join(outside, "file"));
+    await assert.rejects(github.run({ checkOnly: true }), /is a symbolic link/);
+    assert.deepEqual(readdirSync(outside), ["file"], path);
+    assert.equal(readFileSync(join(outside, "file"), "utf8"), "precious", path);
+  }
+});
+
+test("is not finished while the instructions have to be merged by hand", async (t) => {
+  const github = await finishedWorld(t);
+  github.commit({ "CLAUDE.md": "Ask a reviewer." });
+  const { finished, output, changes } = await github.run();
+  assert.deepEqual([finished, changes], [false, []]);
+  assert.match(output, /workflow file and CODEOWNERS are in place/);
+  assert.match(output, /1\. CLAUDE\.md already says something/);
 });
 
 function look(t: TestContext, files: Record<string, string>, prepare = (_folder: string) => {}) {
@@ -218,10 +239,13 @@ test("adds the instructions for agents only where nothing contradicts them", (t)
   assert.equal(change(INSTRUCTIONS.replace("five", "three")).changed["CLAUDE.md"], undefined);
   const existing = change("Run `gh pr edit 1 --add-reviewer someone`.");
   assert.equal(existing.changed["CLAUDE.md"], undefined);
-  assert.match(existing.notes, /could contradict it/);
-  const link = look(t, { ...CONTAINER, "AGENTS.md": "" }, (folder) => symlinkSync("AGENTS.md", join(folder, "CLAUDE.md")));
-  assert.equal(link.changed["CLAUDE.md"], undefined);
-  assert.match(link.notes, /not an ordinary file/);
+  assert.match(existing.byHand[0], /could contradict it/);
+  const linkTo = (target: string, text = "") => look(t, { ...CONTAINER, "AGENTS.md": text }, (folder) => symlinkSync(target, join(folder, "CLAUDE.md")));
+  for (const link of [linkTo("AGENTS.md"), linkTo("missing"), linkTo("/etc/passwd")]) {
+    assert.equal(link.changed["CLAUDE.md"], undefined);
+    assert.match(link.byHand[0], /symbolic link/);
+  }
+  assert.deepEqual(linkTo("AGENTS.md", INSTRUCTIONS).byHand, []);
 });
 
 test("replaces a workflow file only when more than its comments changed", (t) => {

@@ -1,7 +1,7 @@
 // A stand-in for GitHub, with one repository that has a real git remote.
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -45,14 +45,27 @@ export class World {
 
   // Adds files to the default branch.
   commit(files: Record<string, string>) {
+    this.#change((checkout) => {
+      for (const [path, content] of Object.entries(files)) {
+        mkdirSync(dirname(join(checkout, path)), { recursive: true });
+        writeFileSync(join(checkout, path), content);
+      }
+    });
+  }
+
+  link(path: string, target: string) {
+    this.#change((checkout) => {
+      mkdirSync(dirname(join(checkout, path)), { recursive: true });
+      symlinkSync(target, join(checkout, path));
+    });
+  }
+
+  #change(make: (checkout: string) => void) {
     const checkout = mkdtempSync(join(this.folder, "checkout-"));
     this.git(checkout, "init", "--quiet", "--initial-branch=main");
     this.git(checkout, "remote", "add", "origin", this.remote);
     if (this.git(this.remote, "branch")) this.git(checkout, "pull", "--quiet", "origin", "main");
-    for (const [path, content] of Object.entries(files)) {
-      mkdirSync(dirname(join(checkout, path)), { recursive: true });
-      writeFileSync(join(checkout, path), content);
-    }
+    make(checkout);
     this.git(checkout, "add", "--all");
     this.git(checkout, "commit", "--quiet", "--message", "Change files");
     this.git(checkout, "push", "--quiet", "origin", "HEAD:main");

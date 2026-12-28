@@ -48,7 +48,7 @@ export async function setUp(repository: string, tools: Tools): Promise<boolean> 
   const git = (...args: string[]) => execFileSync("git", args, { cwd: checkout, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   try {
     git("clone", "--quiet", "--depth=1", "--branch", branch, tools.gitUrl, ".");
-    const { changes, problems, notes } = inspect(checkout);
+    const { changes, problems, byHand, notes } = inspect(checkout);
     for (const note of notes) say(`note     ${note}`);
     if (problems.length) throw new CannotSetUp(problems.join("\n"));
 
@@ -59,8 +59,11 @@ export async function setUp(repository: string, tools: Tools): Promise<boolean> 
 
     // The files
     let filesReady = !changes.length;
-    if (filesReady) say("ok       The workflow file, CODEOWNERS and the instructions for agents are in place");
+    if (filesReady) say(`ok       The workflow file${byHand.length ? " and CODEOWNERS" : ", CODEOWNERS and the instructions for agents"} are in place`);
     else await proposeFiles();
+
+    for (const task of byHand) say(`missing  ${task}`);
+    left.push(...byHand);
 
     // The rulesets come last, once krelbot is known to work here. Nobody can bypass the
     // first one, so without krelbot nothing could be merged.
@@ -128,8 +131,8 @@ export async function setUp(repository: string, tools: Tools): Promise<boolean> 
         const live: Ruleset = await github.get(`${api}/rulesets/${summary.id}`);
         const wrong = shortfalls(wanted, live, branch);
         if (!wrong.length) say(`ok       The ruleset "${wanted.name}" is on`);
-        else if (live.enforcement !== "active" && !krelbotWorks) {
-          // Turning it on is as risky as creating it.
+        else if (!krelbotWorks) {
+          // A repair can be as risky as creating it.
           say(`later    Repair the ruleset "${wanted.name}", once ${REVIEWER} works here`);
         } else {
           await change(`Repair the ruleset "${wanted.name}"`, wrong.map((problem) => `- ${problem}`).join("\n"), () =>

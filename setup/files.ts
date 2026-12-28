@@ -1,8 +1,8 @@
 // Decides which files a repository needs, and looks for things that would stop krelbot
 // from working there. It reads a checkout and changes nothing.
 
-import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join, normalize } from "node:path/posix";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, join, normalize, relative } from "node:path/posix";
 import { INSTRUCTIONS, INSTRUCTIONS_MARK, OWNER, PROTECTED_PATHS, REVIEWER, WORKFLOW, WORKFLOW_PATH } from "./settings.ts";
 
 export interface Findings {
@@ -10,12 +10,14 @@ export interface Findings {
   changes: { path: string; content: string }[];
   // Krelbot cannot review this repository until these are fixed.
   problems: string[];
+  // Changes that only a person can make well.
+  byHand: string[];
   // Things that the owner should look at.
   notes: string[];
 }
 
 export function inspect(checkout: string): Findings {
-  const found: Findings = { changes: [], problems: [], notes: [] };
+  const found: Findings = { changes: [], problems: [], byHand: [], notes: [] };
   const read = (path: string) => (isFile(checkout, path) ? readFileSync(join(checkout, path), "utf8") : undefined);
 
   if (withoutComments(read(WORKFLOW_PATH)) !== withoutComments(WORKFLOW)) found.changes.push({ path: WORKFLOW_PATH, content: WORKFLOW });
@@ -28,6 +30,10 @@ export function inspect(checkout: string): Findings {
       `Dependabot is on. Its pull requests will need ${REVIEWER}'s approval too, and it is not known yet whether ${REVIEWER} can review them.`,
     );
   }
+  for (const { path } of found.changes) {
+    const link = linkIn(checkout, path);
+    if (link) found.problems.push(`${link} is a symbolic link. Replace it with an ordinary file or folder first.`);
+  }
   return found;
 }
 
@@ -36,7 +42,14 @@ type Read = (path: string) => string | undefined;
 // New wording in a comment should not mean a pull request in every repository.
 const withoutComments = (text?: string) => text?.replace(/^\s*(#.*)?\r?\n/gm, "").trim();
 
-// A symbolic link could lead out of the checkout.
+// Writing through a symbolic link could change a file outside the checkout. Returns the
+// first part of the path that is one.
+const linkIn = (checkout: string, path: string) =>
+  path
+    .split("/")
+    .map((_, index, parts) => parts.slice(0, index + 1).join("/"))
+    .find((part) => lstatSync(join(checkout, part), { throwIfNoEntry: false })?.isSymbolicLink());
+
 const isFile = (checkout: string, path: string) =>
   lstatSync(join(checkout, path), { throwIfNoEntry: false })?.isFile() ?? false;
 
@@ -142,16 +155,28 @@ export function unprotected(codeOwners: string, paths: string[]): string[] {
   return safe.has("*") ? [] : paths.filter((path) => !safe.has(path));
 }
 
+// Reads a file through symbolic links that stay in the checkout.
+function readLinked(checkout: string, path: string): string | undefined {
+  try {
+    const target = relative(realpathSync(checkout), realpathSync(join(checkout, path)));
+    return target.startsWith("..") ? undefined : readFileSync(join(checkout, target), "utf8");
+  } catch {
+    // The link leads nowhere.
+    return undefined;
+  }
+}
+
 function inspectInstructions(checkout: string, read: Read, found: Findings) {
   const path = "CLAUDE.md";
-  const text = read(path);
+  const link = linkIn(checkout, path);
+  const text = link ? readLinked(checkout, path) : read(path);
   // The owner may have changed them, such as the number of rounds.
   if (text?.includes(INSTRUCTIONS_MARK)) return;
   const byHand = `Merge the instructions in ${REVIEWER}'s setup/instructions.md into it by hand, with the comment that marks them.`;
-  if (text === undefined && existsSync(join(checkout, path))) {
-    found.notes.push(`${path} is not an ordinary file. ${byHand}`);
+  if (link) {
+    found.byHand.push(`${path} is a symbolic link. ${byHand}`);
   } else if (text && /reviewer|request\w*\s+(\S+\s+){0,3}review/i.test(text)) {
-    found.notes.push(`${path} already says something about getting reviews, and a second set of instructions could contradict it. ${byHand}`);
+    found.byHand.push(`${path} already says something about getting reviews, and a second set of instructions could contradict it. ${byHand}`);
   } else {
     found.changes.push({ path, content: text ? `${text.trimEnd()}\n\n${INSTRUCTIONS}` : INSTRUCTIONS });
   }
