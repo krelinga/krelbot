@@ -6,7 +6,7 @@ import { test, type TestContext } from "node:test";
 import { inspect, parseConfig, unprotected } from "../files.ts";
 import { repaired, shortfalls } from "../rulesets.ts";
 import { INSTRUCTIONS, PROTECTED_PATHS, RULESETS, type Ruleset, WORKFLOW } from "../settings.ts";
-import { CONTAINER, World } from "./world.ts";
+import { CONTAINER, WITH_GH, World } from "./world.ts";
 
 function world(t: TestContext, files?: Record<string, string>) {
   const created = new World(files);
@@ -28,7 +28,7 @@ test("sets a repository up in two runs, with the rulesets last", async (t) => {
   const first = await github.run();
   assert.equal(first.finished, false);
   assert.deepEqual(first.changes, ["PUT /collaborators/krelbot", "POST /pulls"]);
-  for (const step of ["Accept the invitation", "Give the app access", "Request krelbot on https://github.test/pull/1"]) assert.match(first.output, new RegExp(step));
+  assert.match(first.output, /1\. Accept the invitation.*\n2\. Give the app access.*\n3\. Request krelbot on https:\/\/github\.test\/pull\/1/);
   const branch = github.pulls[0].head.ref;
   assert.equal(github.read(".github/workflows/krelbot.yml", branch), WORKFLOW.trim());
   assert.equal(github.read("CLAUDE.md", branch), INSTRUCTIONS.trim());
@@ -186,6 +186,20 @@ test("adds the files that set up the container to CODEOWNERS", (t) => {
   assert.ok(!lines.some((line) => line.includes("extra.yml") || line.includes("echo")));
 });
 
+test("finds the scripts in every kind of initializeCommand", (t) => {
+  const commands = ["set -e\ntools/init.sh", ["bash", "tools/init.sh", "x".repeat(300)], { one: "true", two: ["sh", "./tools/init.sh"] }];
+  for (const initializeCommand of commands) {
+    const { changed } = look(t, { ".devcontainer.json": JSON.stringify({ initializeCommand }), "tools/init.sh": "" });
+    assert.match(changed[".github/CODEOWNERS"], /^\/tools\/init\.sh @krelinga$/m);
+  }
+});
+
+test("copes with a file where a folder could be", (t) => {
+  const { problems, changed } = look(t, { ...CONTAINER, docs: "Not a folder" });
+  assert.deepEqual(problems, []);
+  assert.ok(changed[".github/CODEOWNERS"]);
+});
+
 test("refuses a dev container config behind a symbolic link", (t) => {
   const { problems } = look(t, { "tools/dc/devcontainer.json": "{}" }, (folder) => symlinkSync("tools/dc", join(folder, ".devcontainer")));
   assert.match(problems[0], /^\.devcontainer is a symbolic link/);
@@ -194,12 +208,21 @@ test("refuses a dev container config behind a symbolic link", (t) => {
 test("notes folders that a runner does not have", (t) => {
   const { notes } = look(t, {
     ".devcontainer.json": JSON.stringify({
+      ...WITH_GH,
       mounts: ["source=/nas/media,target=/media,type=bind", { source: "${localEnv:HOME}/bin", target: "/b", type: "bind" }, "source=cache,target=/c,type=volume", "source=/var/run/docker.sock,target=/s,type=bind"],
       runArgs: ["-v", "/nas/dev:/dev2:ro", "--volume=named:/n", "--mount", "type=bind,source=/nas/certs,target=/certs"],
     }),
   });
   for (const folder of ["/nas/media", "${localEnv:HOME}/bin", "/nas/dev", "/nas/certs"]) assert.ok(notes.includes(`mounts ${folder}.`), folder);
   assert.equal(notes.split("\n").length, 4);
+});
+
+test("notes a dev container that does not add gh", (t) => {
+  const notes = (features?: object) => look(t, { ".devcontainer.json": JSON.stringify({ features }) }).notes;
+  assert.match(notes(), /does not add the gh command/);
+  assert.match(notes({ "ghcr.io/devcontainers/features/node:1": {} }), /does not add the gh command/);
+  assert.equal(notes(WITH_GH.features), "");
+  assert.equal(notes({ "ghcr.io/devcontainers/features/github-cli": {} }), "");
 });
 
 test("notes workflows that push, and Dependabot", (t) => {

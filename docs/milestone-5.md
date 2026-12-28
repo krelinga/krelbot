@@ -54,6 +54,7 @@ Each of these would otherwise show up as a confusing failure later:
 - **Files outside `.devcontainer/` that set up the container,** such as a Dockerfile, a Compose file or a script that `initializeCommand` runs. They need a line in `CODEOWNERS`.
 - **Workflows that push to the default branch.** The ruleset will stop them. The script can only search for likely commands, so it warns and does not decide.
 - **Dependabot.** Its pull requests will need krelbot's approval, and krelbot may not be able to review them. GitHub [treats workflows that Dependabot starts as if they came from a fork](https://docs.github.com/en/code-security/dependabot/troubleshooting-dependabot/troubleshooting-dependabot-on-github-actions). The script warns until this has been tried.
+- **The `gh` command.** Agents need it to request krelbot, and only one of the owner's 63 dev containers adds it. The script warns, because agents may also work elsewhere.
 - **GitHub's plan.** Private repositories have [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) and [code owners](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners) only with a paid plan. Without them, krelbot can review but not block anything, so the script stops and says so.
 
 ## The demo repository
@@ -95,8 +96,8 @@ After that, it covers how author agents should use krelbot, and what to do when 
 Each step is its own pull request in this repository, except where another one is named.
 
 1. **Write the script,** with offline tests against a stand-in for GitHub, as the proxy has. Then try it on the sandbox. Done: it is in `setup/`.
-2. **Create `krelbot-demo`** with the script, and its example pull requests.
-3. **Write the guide.**
+2. **Create [`krelbot-demo`](https://github.com/krelinga/krelbot-demo)** with the script, and its example pull requests. Done.
+3. **Write [the guide](setup.md).** Done.
 4. **Set up `linear-todoist-sync`** by following only the guide.
 
 **Done when:**
@@ -114,6 +115,12 @@ On December 28, 2026, the script set up [krelbot-sandbox](https://github.com/kre
 - **Two runs were enough.** The first opened [a pull request](https://github.com/krelinga/krelbot-sandbox/pull/14). After krelbot approved it and it was merged, the second turned on both rulesets. A third found nothing to do.
 - **Drift is repaired.** One ruleset was turned off, given a bypass, and made weaker in two ways. The script named all four problems and fixed them, and kept a setting that was stricter than needed.
 - **krelbot improved the instructions for agents.** It found that they could take an old review for a new one, and that a second request does nothing while the first is still waiting.
+
+On the same day, [krelbot-demo](https://github.com/krelinga/krelbot-demo) was created and set up from nothing:
+
+- **The whole setup worked,** including the invitation. It took two runs, and the owner's two manual steps in between.
+- **The examples show each kind of answer:** [an approval](https://github.com/krelinga/krelbot-demo/pull/2), [a request for changes](https://github.com/krelinga/krelbot-demo/pull/3) for a function that broke its own promise, and [a comment](https://github.com/krelinga/krelbot-demo/pull/4) on a stacked pull request. Reviews took one and a half to three minutes.
+- **Two things were wrong in the script.** It listed the owner's steps in an order that would have failed, and it did not notice that the dev container lacks `gh`, which agents need to request krelbot.
 
 ## Still to be proven
 

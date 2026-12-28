@@ -10,8 +10,4 @@ The first bot reviews pull requests with Claude Code. It is in development:
 - [Milestone 4: connect the workflow](docs/milestone-4.md)
 - [Milestone 5: a setup script, a demo and a second repository](docs/milestone-5.md) (in progress)
 
-To set a repository up for it, run this until nothing is left to do. It asks before each change:
-
-```sh
-node setup/main.ts REPOSITORY
-```
+To use it, see [Setting up a repository](docs/setup.md). [krelbot-demo](https://github.com/krelinga/krelbot-demo) shows the result.
