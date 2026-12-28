@@ -7,7 +7,9 @@
 
 	// Features to add to the dev container. More info: https://containers.dev/features.
 	"features": {
-		// For the proxy's tests and Wrangler.
+		// For the setup script.
+		"ghcr.io/devcontainers/features/github-cli:1": {},
+		// For the setup script, the tests and Wrangler.
 		"ghcr.io/devcontainers/features/node:1": { "version": "lts" }
 	},
 

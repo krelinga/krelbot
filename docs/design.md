@@ -19,7 +19,7 @@ Four decisions shape the rest of the design:
 
 Goals for the first version:
 
-- Adding a repository takes a few minutes: run a script, give the app access, have krelbot review one pull request and merge it, and run the script again to turn on the rulesets. [Milestone 5](milestone-5.md) builds the script.
+- Adding a repository takes a few minutes: run a script, accept an invitation as `krelbot`, give the app access, have krelbot review one pull request and merge it, and run the script again to turn on the rulesets. [Milestone 5](milestone-5.md) builds the script.
 - Reviews can build the code and run its tests, in the project’s own dev container. Any config works, including one that uses Docker-in-Docker.
 - Re-requesting a review after a push produces a fresh review of the new commit.
 - Credentials are rotated in one place.
@@ -290,8 +290,8 @@ The riskiest assumptions come first, and each milestone ends with something that
 
 Krelbot is only safe on a repository whose settings are right, so setup should be automated and then checked.
 
-- **Automate repository setup.** A script the owner runs applies the same settings to every repository: app access, `krelbot` as a collaborator, the workflow file, a `CODEOWNERS` file, and a branch ruleset that requires code owner review and the `krelbot/review` check from krelbot’s app, dismisses stale approvals, and blocks force pushes. It should be safe to re-run, so it can also repair settings that have drifted. It runs with the owner’s credentials, so the app never needs admin access.
-- **Check the setup before each review.** Before issuing a session, the proxy confirms the default branch has the required rules and `CODEOWNERS` entries. If anything is missing, it refuses to start and says what to fix. The script and the proxy should share one list of required settings, so they cannot disagree.
+- **Automate repository setup** (`setup/`, built in [milestone 5](milestone-5.md)). A script the owner runs applies the same settings to every repository: app access, `krelbot` as a collaborator, the workflow file, a `CODEOWNERS` file, and a branch ruleset that requires code owner review and the `krelbot/review` check from krelbot’s app, dismisses stale approvals, and blocks force pushes. It should be safe to re-run, so it can also repair settings that have drifted. It runs with the owner’s credentials, so the app never needs admin access.
+- **Check the setup before each review.** Before issuing a session, the proxy confirms the default branch has the required rules and `CODEOWNERS` entries. If anything is missing, it refuses to start and says what to fix. The script and the proxy should share one list of required settings, `setup/settings.ts`, so they cannot disagree.
 
 ## Open questions
 
