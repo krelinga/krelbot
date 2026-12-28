@@ -2,7 +2,7 @@
 
 <!-- krelbot instructions -->
 
-`krelbot` reviews pull requests in this repository, and nothing merges into the default branch without its approval. It reviews only when it is requested. A push does not start a review.
+`krelbot` reviews pull requests in this repository, and nothing merges into the default branch without its approval. It reviews only when it is requested. A push does not start a review. It is the only review a pull request needs, so do not start a review agent of your own as well, unless the owner asks for one.
 
 1. **Run the tests,** push, and open the pull request.
 2. **Request `krelbot` and wait.** Use this for the first review and for every later one. It usually takes 2 to 5 minutes, so run it in the background. It needs a current version of `gh`:
