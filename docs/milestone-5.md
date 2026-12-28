@@ -18,7 +18,7 @@ This is what connecting this repository took in [milestone 4](milestone-4.md#set
 | Part | Who does it | Visible in the demo? |
 | --- | --- | --- |
 | Invite `krelbot` as a collaborator | Script | No |
-| Accept the invitation as `krelbot` | Script, once [it has a token for this](#accepting-the-invitation) | No |
+| Accept the invitation as `krelbot` | Owner, by hand. [The script could do it](https://github.com/krelinga/krelbot/issues/24) later | No |
 | Give the app access to the repository | Owner, by hand | No |
 | Workflow file, `CODEOWNERS` and instructions for author agents | Script, as a pull request | Yes |
 | Two rulesets on the default branch | Script | Yes. Anyone who can read a repository [can see its rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) |
@@ -29,8 +29,8 @@ This is what connecting this repository took in [milestone 4](milestone-4.md#set
 
 The owner runs it with the name of a repository. It looks at what is there, does the next steps, and says what it is waiting for. The owner runs it again until nothing is left:
 
-1. **First run:** checks the repository, invites `krelbot` and accepts the invitation, opens a pull request with the files, and prints the link for the app.
-2. **The owner** gives the app access, requests `krelbot` on that pull request, and merges it.
+1. **First run:** checks the repository, invites `krelbot`, opens a pull request with the files, and prints the links for the invitation and the app.
+2. **The owner** accepts the invitation as `krelbot`, gives the app access, requests `krelbot` on that pull request, and merges it.
 3. **Second run:** turns on the rulesets, and confirms that everything is in place.
 
 **The rulesets come last,** and only once krelbot has approved a pull request in that repository. Nobody can bypass the one that requires krelbot, so if krelbot could not review there, for example because the dev container does not start on a runner, nothing could be merged.
@@ -45,17 +45,6 @@ Other rules for the script:
 - **It can check without changing anything,** to find settings that have drifted.
 - **It is written in TypeScript,** which is where the other scripts [are going](https://github.com/krelinga/krelbot/issues/16). The required settings are in one file. The proxy could use the same file later, to [check a repository before each review](design.md#follow-ups).
 - **It pushes with the owner's normal git login.** The `gh` login may not change workflow files unless it was given that permission, which got in the way in milestone 4.
-
-### Accepting the invitation
-
-Signing in as `krelbot` for each new repository would be a nuisance, so the script does it with a token that belongs to `krelbot`:
-
-- **The token can do nothing else.** GitHub has a scope for this, [`repo:invite`](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps), which allows accepting and declining invitations but gives no access to code. It is for classic personal access tokens. The newer kinds of token, and the app, would need a permission to administer repositories instead.
-- **The owner creates it once,** signed in as `krelbot`, and keeps it on their own computer, outside any repository. Reviews and the proxy never see it.
-- **The script accepts only the invitation it has just sent,** by its number. It ignores any others that `krelbot` has.
-- **Without the token, the script still works.** It prints the link to accept by hand instead.
-
-This is its own pull request, after the first version of the script.
 
 ### What it checks first
 
@@ -95,10 +84,9 @@ It holds:
 
 `docs/setup.md`, with only what the owner has to do:
 
-1. Once, for all repositories: create the token that accepts invitations.
-2. Run the script.
-3. Open the link to give the app access, request krelbot on the pull request, and merge it.
-4. Run the script again.
+1. Run the script.
+2. Open the two links, request krelbot on the pull request, and merge it.
+3. Run the script again.
 
 After that, it covers how author agents should use krelbot, and what to do when something goes wrong: when krelbot cannot review, when a Claude Code release breaks it, and when it blocks its own fix.
 
@@ -107,14 +95,13 @@ After that, it covers how author agents should use krelbot, and what to do when 
 Each step is its own pull request in this repository, except where another one is named.
 
 1. **Write the script,** with offline tests against a stand-in for GitHub, as the proxy has. Then try it on the sandbox. Done: it is in `setup/`.
-2. **Accept the invitation in the script.**
-3. **Create `krelbot-demo`** with the script, and its example pull requests.
-4. **Write the guide.**
-5. **Set up `linear-todoist-sync`** by following only the guide.
+2. **Create `krelbot-demo`** with the script, and its example pull requests.
+3. **Write the guide.**
+4. **Set up `linear-todoist-sync`** by following only the guide.
 
 **Done when:**
 
-- `krelbot-demo` was set up from nothing with the script, without signing in as `krelbot`.
+- `krelbot-demo` was set up from nothing with the script and the two manual steps.
 - Running the script again on a finished repository changes nothing.
 - The script notices and offers to repair a ruleset that was turned off, and a workflow file that was changed.
 - `linear-todoist-sync` was set up by following the guide, and every gap that showed up is fixed in the guide or the script.
@@ -130,13 +117,12 @@ On December 28, 2026, the script set up [krelbot-sandbox](https://github.com/kre
 
 ## Still to be proven
 
-- **A token with only `repo:invite` can accept an invitation.** GitHub's documentation says so, but it has not been tried. If it cannot, that step stays manual.
 - **krelbot can review `linear-todoist-sync`.** Its dev container does not install the project's packages, so each review has to do that first.
 - **The owner's GitHub plan includes rulesets for private repositories.** GitHub answered a question about them without complaint, but none has been created. This milestone does not depend on it, because all of its repositories are public.
 
 ## What was decided
 
 - **The repository in real use** is `linear-todoist-sync`.
-- **Accepting the invitation** should not need signing in as `krelbot`.
+- **Accepting the invitation** stays manual for now. Doing it in the script is [an issue of its own](https://github.com/krelinga/krelbot/issues/24), because it is not critical.
 - **An author agent stops after five rounds** by default. The number is in each repository's own instructions.
 - **The demo** is called `krelbot-demo`, and is public.

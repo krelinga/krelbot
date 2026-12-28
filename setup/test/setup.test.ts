@@ -172,7 +172,7 @@ test("reads configs with comments and trailing commas", () => {
 });
 
 test("adds the files that set up the container to CODEOWNERS", (t) => {
-  const { changed } = look(t, {
+  const { changed, notes } = look(t, {
     ".devcontainer/devcontainer.json": JSON.stringify({
       build: { dockerfile: "../docker/Dev Dockerfile" },
       dockerComposeFile: ["../compose.yml", "extra.yml"],
@@ -182,7 +182,13 @@ test("adds the files that set up the container to CODEOWNERS", (t) => {
   });
   const lines = changed[".github/CODEOWNERS"].split("\n");
   for (const path of ["/docker/Dev\\ Dockerfile", "/compose.yml", "/tools/init.sh"]) assert.ok(lines.includes(`${path} @krelinga`), path);
+  assert.match(notes, /initializeCommand.*it names: tools\/init\.sh\. If it runs any others/);
   assert.ok(!lines.some((line) => line.includes("extra.yml") || line.includes("echo")));
+});
+
+test("refuses a dev container config behind a symbolic link", (t) => {
+  const { problems } = look(t, { "tools/dc/devcontainer.json": "{}" }, (folder) => symlinkSync("tools/dc", join(folder, ".devcontainer")));
+  assert.match(problems[0], /^\.devcontainer is a symbolic link/);
 });
 
 test("notes folders that a runner does not have", (t) => {

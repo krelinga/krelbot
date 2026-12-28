@@ -19,7 +19,7 @@ Four decisions shape the rest of the design:
 
 Goals for the first version:
 
-- Adding a repository takes a few minutes: run a script, give the app access, have krelbot review one pull request and merge it, and run the script again to turn on the rulesets. [Milestone 5](milestone-5.md) builds the script.
+- Adding a repository takes a few minutes: run a script, accept an invitation as `krelbot`, give the app access, have krelbot review one pull request and merge it, and run the script again to turn on the rulesets. [Milestone 5](milestone-5.md) builds the script.
 - Reviews can build the code and run its tests, in the project’s own dev container. Any config works, including one that uses Docker-in-Docker.
 - Re-requesting a review after a push produces a fresh review of the new commit.
 - Credentials are rotated in one place.

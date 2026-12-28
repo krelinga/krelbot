@@ -60,6 +60,8 @@ function inspectContainer(checkout: string, read: Read, found: Findings): string
     found.problems.push("There is no dev container config at .devcontainer/devcontainer.json or .devcontainer.json. Krelbot reviews only in a dev container.");
     return [];
   }
+  const link = linkIn(checkout, path);
+  if (link) found.problems.push(`${link} is a symbolic link. Replace it with an ordinary file or folder first, so that CODEOWNERS can protect what is in it.`);
   let config;
   try {
     config = parseConfig(read(path)!);
@@ -85,7 +87,7 @@ function inspectContainer(checkout: string, read: Read, found: Findings): string
       .map((word) => normalize(word || "."))
       .filter((word) => isFile(checkout, word));
     files.push(...scripts);
-    if (!scripts.length) found.notes.push(`${path} has an initializeCommand. If it runs any of the repository's files, add them to CODEOWNERS.`);
+    found.notes.push(`${path} has an initializeCommand, which runs outside the container. Files of the repository that it names: ${scripts.join(", ") || "none"}. If it runs any others, add them to CODEOWNERS.`);
   }
   return [...new Set(files)]
     .filter((file) => !file.startsWith("..") && !file.startsWith("/"))
