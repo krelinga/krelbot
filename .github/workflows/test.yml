@@ -18,6 +18,8 @@ jobs:
       - run: workflow/test-post.sh
       - run: npm ci && npx tsc && npm test
         working-directory: proxy
+      - run: npm ci && npx tsc && npm test
+        working-directory: setup
 
   container:
     runs-on: ubuntu-24.04

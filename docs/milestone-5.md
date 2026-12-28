@@ -1,6 +1,6 @@
 # Milestone 5: a setup script, a demo and a second repository
 
-Dec 28, 2026. This is a proposal. [What was decided](#what-was-decided) lists the choices the owner has made.
+Dec 28, 2026. In progress. [What was decided](#what-was-decided) lists the choices the owner has made.
 
 **Goal:** the owner can add krelbot to a repository by following a short guide, without knowing how krelbot works.
 
@@ -106,7 +106,7 @@ After that, it covers how author agents should use krelbot, and what to do when 
 
 Each step is its own pull request in this repository, except where another one is named.
 
-1. **Write the script,** with offline tests against a stand-in for GitHub, as the proxy has. Then try it on the sandbox.
+1. **Write the script,** with offline tests against a stand-in for GitHub, as the proxy has. Then try it on the sandbox. Done: it is in `setup/`.
 2. **Accept the invitation in the script.**
 3. **Create `krelbot-demo`** with the script, and its example pull requests.
 4. **Write the guide.**

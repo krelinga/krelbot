@@ -1,4 +1,4 @@
-# Requesting krelbot as a reviewer starts a review. See "Trigger" in docs/design.md.
+# Requesting krelbot as a reviewer starts a review. See https://github.com/krelinga/krelbot.
 name: Krelbot review
 on:
   pull_request:
