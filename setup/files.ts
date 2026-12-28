@@ -50,8 +50,14 @@ const linkIn = (checkout: string, path: string) =>
     .map((_, index, parts) => parts.slice(0, index + 1).join("/"))
     .find((part) => lstatSync(join(checkout, part), { throwIfNoEntry: false })?.isSymbolicLink());
 
-const isFile = (checkout: string, path: string) =>
-  lstatSync(join(checkout, path), { throwIfNoEntry: false })?.isFile() ?? false;
+function isFile(checkout: string, path: string): boolean {
+  try {
+    return lstatSync(join(checkout, path)).isFile();
+  } catch {
+    // There is no such file, or there cannot be one.
+    return false;
+  }
+}
 
 // Returns the files outside .devcontainer/ that set up the container.
 function inspectContainer(checkout: string, read: Read, found: Findings): string[] {
@@ -74,6 +80,10 @@ function inspectContainer(checkout: string, read: Read, found: Findings): string
     found.notes.push(`${path} mounts ${folder}. If GitHub's runners do not have that, the container will not start, and ${REVIEWER} cannot review.`);
   }
 
+  if (!Object.keys(config.features ?? {}).some((feature) => /\/github-cli(:|@|$)/.test(feature))) {
+    found.notes.push(`${path} does not add the gh command. Agents that work in this container need it to request ${REVIEWER}, unless its image has it. The feature is ghcr.io/devcontainers/features/github-cli:1.`);
+  }
+
   const named = [config.dockerFile, config.build?.dockerfile, config.dockerComposeFile].flat().filter((name) => typeof name === "string");
   const files = named.map((name) => join(dirname(path), name));
   if (config.dockerComposeFile) {
@@ -81,7 +91,8 @@ function inspectContainer(checkout: string, read: Read, found: Findings): string
   }
   if (config.initializeCommand) {
     // This runs on the runner itself, not in the container.
-    const scripts = JSON.stringify(config.initializeCommand)
+    const scripts = strings(config.initializeCommand)
+      .join("\n")
       .replaceAll("${localWorkspaceFolder}/", "")
       .split(/[\s"'\\;&|()[\]{},]+/)
       .map((word) => normalize(word || "."))
@@ -94,6 +105,10 @@ function inspectContainer(checkout: string, read: Read, found: Findings): string
     .map((file) => `/${file}`)
     .filter((file) => !PROTECTED_PATHS.some((covered) => file === covered || (covered.endsWith("/") && file.startsWith(covered))));
 }
+
+// A command is a string, a list of arguments, or an object with several commands.
+const strings = (command: unknown): string[] =>
+  typeof command === "object" && command ? Object.values(command).flatMap(strings) : [String(command)];
 
 // Folders on the machine that starts the container. The runner has Docker's socket,
 // and the checkout.

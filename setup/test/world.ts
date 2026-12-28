@@ -13,7 +13,8 @@ import { setUp } from "../setup.ts";
 const identity = { GIT_AUTHOR_NAME: "Owner", GIT_AUTHOR_EMAIL: "owner@example.com", GIT_COMMITTER_NAME: "Owner", GIT_COMMITTER_EMAIL: "owner@example.com" };
 Object.assign(process.env, identity, { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" });
 
-export const CONTAINER = { ".devcontainer/devcontainer.json": '{ "image": "node" }' };
+export const WITH_GH = { features: { "ghcr.io/devcontainers/features/github-cli:1": {} } };
+export const CONTAINER = { ".devcontainer/devcontainer.json": JSON.stringify({ image: "node", ...WITH_GH }) };
 
 export class World {
   readonly folder = mkdtempSync(join(tmpdir(), "krelbot-setup-test-"));

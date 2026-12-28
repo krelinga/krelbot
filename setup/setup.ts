@@ -57,8 +57,13 @@ export async function setUp(repository: string, tools: Tools): Promise<boolean> 
     if (joined) say(`ok       ${REVIEWER} is a collaborator`);
     else await invite();
 
+    // Only an approval shows whether the app has access.
+    const works = await hasApproved(repository, github);
+    if (works) say(`ok       ${REVIEWER} has approved a pull request here`);
+    else left.push(`Give the app access to the repository, under "Repository access": ${APP_SETTINGS}`);
+
     // The files
-    let filesReady = !changes.length;
+    const filesReady = !changes.length;
     if (filesReady) say(`ok       The workflow file${byHand.length ? " and CODEOWNERS" : ", CODEOWNERS and the instructions for agents"} are in place`);
     else await proposeFiles();
 
@@ -67,9 +72,6 @@ export async function setUp(repository: string, tools: Tools): Promise<boolean> 
 
     // The rulesets come last, once krelbot is known to work here. Nobody can bypass the
     // first one, so without krelbot nothing could be merged.
-    const works = await hasApproved(repository, github);
-    if (works) say(`ok       ${REVIEWER} has approved a pull request here`);
-    else left.push(`Give the app access to the repository, under "Repository access": ${APP_SETTINGS}`);
     if (!works && filesReady) left.push(`Request ${REVIEWER} on any pull request to ${branch}, to show that it works here`);
     await setRulesets(joined && works, filesReady);
 
