@@ -1,3 +1,41 @@
+# Krelbot
+
+Tools for working with GitHub. The first reviews pull requests with Claude Code, and is in use here. The next phase is about agents that write the code.
+
+`docs/design.md` is canonical: read it before changing how something works, and keep it up to date. The milestone documents say why things are the way they are, and what was tested. `docs/setup.md` is for setting up a repository, and for when krelbot breaks.
+
+## Layout
+
+- `workflow/` and `.github/workflows/review.yml`: the review job, on GitHub's runner
+- `review/`: the reviewer's prompts and rules, and cases to test them with
+- `proxy/`: a Cloudflare Worker that holds every credential, posts the reviews, and decides the verdict
+- `setup/`: the script that sets up a repository, and the instructions that it adds to `CLAUDE.md`
+
+## Changes that are not live after merging
+
+- **The review job, `workflow/` and `review/`** come from the tag `v1`, in every repository, this one included. A pull request that changes them is reviewed by the old version. To release, the owner moves the tag. Ask before doing it, then request krelbot on an example in [krelbot-demo](https://github.com/krelinga/krelbot-demo/pulls) to see that it works.
+- **The proxy** changes when `npm run deploy` runs in `proxy/`. Ask first.
+
+Try risky changes in [krelbot-sandbox](https://github.com/krelinga/krelbot-sandbox). The open pull requests in krelbot-demo are examples, so do not merge or close them.
+
+## Tests
+
+CI runs all of these on each pull request. None needs credentials or calls a model.
+
+- `review/test.sh` and `workflow/test-post.sh`
+- `npm ci && npx tsc && npm test`, in `proxy/` and in `setup/`
+- `workflow/test.sh CASE`: only in CI, because it changes the machine
+
+`review/evaluate.sh` tests the prompts with real model calls, which use the owner's subscription.
+
+## Decisions to keep
+
+- Krelbot reviews only the owner's repositories, and uses a Claude subscription, not an API key that is paid by use.
+- Use the latest versions of tools and actions. Do not pin exact versions.
+- Write new scripts in TypeScript that Node runs directly, without dependencies. The Bash scripts stay until [#16](https://github.com/krelinga/krelbot/issues/16).
+- Propose a larger change as a pull request with a document in `docs/`, before building it.
+- Agents use the owner's GitHub login until [#12](https://github.com/krelinga/krelbot/issues/12), so start each comment with "From Claude Code:".
+
 ## Getting a pull request reviewed
 
 <!-- krelbot instructions -->
