@@ -151,7 +151,7 @@ Today, a job sends an identity token that GitHub signed. A job for a pull reques
 
 The proxy reads all of this with the job's own token. Strangers who send requests therefore use up their own limits with GitHub, not krelbot's.
 
-**What this does not show** is which job in the run sent the secret. A changed workflow could add a job that claims the session and fakes the review of its own pull request. That is the same as taking over the runner, which is [already accepted](design.md#the-accepted-risk), and it cannot reach another pull request. The owner's approval guards against it.
+**What this does not show** is which job in the run sent the secret. A changed workflow could add a job that claims the session and fakes the review of its own pull request. That is the same as taking over the runner, which is [already accepted](design.md#the-accepted-risk), and it does not let the job review another pull request. The owner's approval guards against it.
 
 **What is better than today:** a review job no longer has `id-token: write`. Code that took over its runner could use that to log in to any other service that trusts the repository.
 
@@ -229,6 +229,8 @@ New scripts are in TypeScript. The existing ones stay in Bash until [#16](https:
 
 **The last two work only for a run with an issue session,** until it hands the issue back. `/v1/gh/work` acts only on the issue of that run and its pull request. So a job never has a token that can write to the owner's repository, not even to its issues.
 
+**The proxy remembers the last commit that each issue's runs pushed.** The script reports it after each push, and the proxy accepts only a report for the run's own issue. When a run starts or pushes, and the branch in the fork is at another commit, the run stops and tells the owner, who may have pushed there on purpose. Assigning the issue again accepts the branch as it is.
+
 GitHub's tokens last [one hour](https://docs.github.com/en/rest/apps/apps#create-an-installation-access-token-for-an-app). The script asks for one each time it pushes, and revokes it right after.
 
 ### Limits on model calls
@@ -261,14 +263,17 @@ A leaked token is therefore worth at most what one from a review is. Code that t
 
 The owner's bypass of code owner review is removed, as #12 asks. Until now, that review [has done nothing](milestone-4.md#setting-up-this-repository), because every pull request came from the owner's account.
 
-**The owner must not open a pull request from `krelbot`'s fork.** GitHub would not ask for the owner's approval there, and a faked review would be enough to merge an agent's code. The proxy refuses to review one, so the check never passes.
+**The owner must not open a pull request with an agent's commits,** from the fork or from any other branch. GitHub would not ask for the owner's approval there. The proxy refuses to review a pull request from the fork unless `krelbot` is its author, but that is not enough: a check belongs to a commit, and every pull request with that commit shares it. If an agent faked the check on its own pull request, it would already have passed on the owner's.
+
+This is accepted, because it takes both a faked review and somebody who reuses the commit with the owner's login. The instructions that the setup script adds to `CLAUDE.md` tell the owner's local agents not to do it. Today, [the design](design.md#tying-an-approval-to-a-commit) avoids this by requiring an approval as well as the check. Step 3 of the build order changes that, so it also updates the design.
 
 ## What could go wrong
 
 | Risk | What limits it |
 | --- | --- |
 | Code in an ordinary container steals credentials | There are none in it |
-| Code takes over the runner, for example through Docker-in-Docker | [Accepted for reviews](design.md#the-accepted-risk). Here it can also push anything to the fork, and write misleading text on its own issue and pull request. It cannot touch other issues, push to the owner's repository, merge, tag or publish packages |
+| Code takes over the runner, for example through Docker-in-Docker | [Accepted for reviews](design.md#the-accepted-risk). Here it can also push anything to the fork, and write misleading text on its own issue and pull request. It cannot write on other issues, push to the owner's repository, merge, tag or publish packages |
+| Code that took over one run pushes to the branch of another issue | The token covers the whole fork, so this is possible. The push clears the check and dismisses the owner's approval, so nothing merges unnoticed. The next run for that issue [stops, because the branch has moved](#the-proxy) |
 | The agent fakes the review of its pull request | The faked check passes, as it can today. The owner's approval is still needed |
 | An agent's workflow runs before the owner has read it | It has no secrets, no write access and no identity token |
 | The proxy is compromised | It can read code, write on issues and pull requests, pass the check, and push to the forks. As today, it cannot push to the owner's repositories or merge there |
@@ -306,6 +311,7 @@ Each step is its own pull request, except the first.
 - [ ] The owner's own pull request can merge once the check passes, and not before.
 - [ ] No token that the proxy can get is able to push to the owner's repositories, merge, tag or change rulesets.
 - [ ] `/v1/gh/work` refuses to act on another issue or pull request.
+- [ ] A run stops if something else has pushed to its issue's branch, and continues after the owner assigns the issue again.
 - [ ] An agent changes a workflow. In its pull request, that workflow gets no secret, no write access and no identity token.
 - [ ] The proxy refuses a run whose artifact came from another run, a token from a stranger's repository, and a pull request from a stranger's fork or one that the owner opened from `krelbot`'s fork.
 - [ ] A re-run of an issue's job starts nothing, and an issue that a stranger has edited is handed back.
@@ -352,7 +358,8 @@ On December 31, 2026 and January 1, 2027, in [krelbot-sandbox](https://github.co
 - **Merge rules do not count approvals,** and `krelbot-reviews` gets no write access.
 - **Agents work in a fork, and may change workflows.**
 - **Assigning `krelbot` starts reviews,** and they appear under the name of an app.
-- **Only the forks can be written to.** This is why there is a third app.
+- **The owner does not reuse an agent's commits** in a pull request of their own. The risk that is left is accepted.
+- **Jobs can push only to the forks.** This is why there is a third app.
 - **The owner can change limits without a pull request.**
 - **A review by the owner starts a run,** not only an assignment.
 - **This closes #12.** Agents on the owner's computer are left to #26.
