@@ -215,11 +215,11 @@ While the job waits for a review, two runners are in use. On private repositorie
 
 As in a review, Claude Code runs on the runner as a user with no privileges, and its shell commands run in the container. Five things are different:
 
-- **It can edit files,** so it has to share one checkout with the container instead of reading its own copy. The container's checkout is mounted at the same path on the runner, writable for both users. The mount ignores setuid files. Otherwise, a program that the container leaves there could give Claude Code's user root access. **This is the least certain part, so it is tried first.** If it does not work, the agent edits files with shell commands.
+- **It can edit files,** so it shares one checkout with the container instead of reading its own copy. The container's checkout is mounted at the same path on the runner, in a way that makes the container's user and Claude Code's user the same one for these files. Nothing in it can run on the runner, and links in it are never followed there.
 - **It is given the repository's `CLAUDE.md`,** from the checkout, as instructions and not only as context. Hooks, skills and MCP servers stay off, because they would run on the runner. The section about requesting krelbot does not apply here, and the prompt says so.
 - **Some files need the shell.** Claude Code's own editing tools [refuse to change](https://code.claude.com/docs/en/permission-modes) `.git`, `.devcontainer`, `.claude` and a few others when nobody is there to approve it. The prompt tells the agent to change those with a command.
 - **Commits leave the container as a git bundle,** which the script fetches into a clean copy. The script never runs git in a checkout that the container can change.
-- **Claude Code sees a clean copy of `.git`,** mounted over the shared one. It runs git itself when it starts, on the runner, and settings that the container planted there could run a program. The check before each run plants such settings, and fails if they have any effect.
+- **Claude Code's user cannot run git on the runner.** Claude Code runs it when it starts, and settings that the container planted in the checkout could make it run a program. It works without git, and its shell commands use the container's. An earlier version of this plan mounted a clean copy of `.git` over the shared one, but code in the container can move or replace the directory underneath.
 
 New scripts are in TypeScript. The existing ones stay in Bash until [#16](https://github.com/krelinga/krelbot/issues/16).
 
@@ -302,7 +302,7 @@ This is accepted, because it takes both a faked review and somebody who reuses t
 Each step is its own pull request, except the first.
 
 1. **The identities.** Mostly done: the three apps exist, and the [tests](#what-was-tested) of their permissions and of the merge rules passed. What is left is the checklist in [#20](https://github.com/krelinga/krelbot/issues/20).
-2. **The shared checkout.** Claude Code edits a file on the runner, and the container sees it and can change it too. The existing container cases in `workflow/test.sh` cover this without model calls. This can still show that the plan does not work, so it comes early. It does not depend on step 3.
+2. **The shared checkout.** Claude Code edits a file on the runner, and the container sees it and can change it too. The existing container cases in `workflow/test.sh` cover this without model calls. **Done:** it works with an ordinary user, with root, with Docker Compose and with Docker-in-Docker. A container that keeps its own copy of the repository, for example in a volume, is refused.
 3. **Reviews:** the new proof, the trigger by assigning, reviews under the name of `krelbot-reviews`, pull requests from `krelbot`'s forks, limits that come with the session, clearing an earlier pass when a review starts, and the new merge rules. The setup script changes each repository's workflow file, rules and instructions for agents. Once every repository uses `v2`, the proxy drops identity tokens, requested reviewers and the old login.
 4. **The proxy, for issues:** issue sessions and the two new endpoints.
 5. **The workflow:** the loop, its prompts, and handing back. Try it in the sandbox.
@@ -361,7 +361,6 @@ On December 31, 2026 and January 1, 2027, in [krelbot-sandbox](https://github.co
 - GitHub's record of a run names the person who assigned the issue.
 - A review by the owner starts a run in a private repository, and while the pull request has merge conflicts. If not, the owner assigns the issue instead.
 - A continued Claude Code session accepts `--json-schema`. If not, each round starts a new session that reads the branch and the findings.
-- Claude Code's editing tools work with `--restricted`, in a checkout that another user owns.
 - Six rounds of 200 requests, and 5 hours, are about right.
 
 ## What was decided

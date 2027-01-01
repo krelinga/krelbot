@@ -145,7 +145,7 @@ else
   write made by-claude
   expect 'the container sees what Claude Code changes' $'made\nby-claude' "$(run 'cat made')"
   as_claude mkdir "$folder/new"; write new/file new
-  expect 'its files belong to the user of the container' "$(run 'id -un; id -gn')" "$(run 'stat -c "%U%n%G" new/file')"
+  expect 'its files belong to the user of the container' "$(run 'id -un; id -gn')" "$(run 'stat -c %U new/file; stat -c %G new/file')"
   expect 'the container can change and remove them' gone "$(run 'echo more >>new/file && rm -r new && echo gone')"
   run 'umask 077; mkdir private; echo private >private/file; chmod 444 tracked' >/dev/null
   write private/file by-claude
@@ -206,6 +206,8 @@ if [[ $name == user ]]; then
     local copy
     copy=$(mktemp -d)
     cp -R "$here" "$here/../review" "$copy"
+    mkdir -m 700 "$copy/krelbot"
+    cp "$state/folder" "$copy/krelbot"
     sed -i "$3" "$copy/review/claude.sh"
     ! cmp -s "$copy/review/claude.sh" "$here/../review/claude.sh" || die "$3 changes nothing"
     RUNNER_TEMP=$copy "$copy/$(basename "$here")/check-claude.sh" >"$copy/log" 2>&1 &
