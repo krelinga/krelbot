@@ -221,7 +221,7 @@ New scripts are in TypeScript. The existing ones stay in Bash until [#16](https:
 
 | Endpoint | What changes |
 | --- | --- |
-| `POST /v1/sessions` | Recognizes runs by [the new proof](#how-a-job-proves-who-it-is), and also starts sessions for `issue.yml` |
+| `POST /v1/sessions` | Recognizes runs by [the new proof](#how-a-job-proves-who-it-is), and also starts sessions for `issue.yml`. For a review, [clears an earlier pass](#merging) first |
 | `POST /anthropic/v1/messages` | Nothing |
 | `POST /v1/gh/reviews` | Takes the run's secret. Posts as `krelbot-reviews`, and removes `krelbot` from the pull request |
 | `POST /v1/gh/push-token` | **New.** Returns a token of `krelbot-push` for the repository's fork only, which may write code and workflows |
@@ -261,6 +261,8 @@ A leaked token is therefore worth at most what one from a review is. Code that t
 | An agent's pull request | Blocked | Blocked until the owner approves |
 | The owner's own | Blocked | Can be merged. GitHub does not ask code owners to approve their own changes |
 
+**A request for changes no longer blocks merging by itself,** because reviews from `krelbot-reviews` do not count. Today it does, and the proxy relies on that when it cannot replace an earlier pass on the same commit. Instead, the proxy sets the check to "in progress" when a review starts, and does not start the review if that fails. So the earlier pass is gone before there is a verdict, and a review that breaks off leaves none behind. Assigning `krelbot` again starts a new one.
+
 The owner's bypass of code owner review is removed, as #12 asks. Until now, that review [has done nothing](milestone-4.md#setting-up-this-repository), because every pull request came from the owner's account.
 
 **The owner must not open a pull request with an agent's commits,** from the fork or from any other branch. GitHub would not ask for the owner's approval there. The proxy refuses to review a pull request from the fork unless `krelbot` is its author, but that is not enough: a check belongs to a commit, and every pull request with that commit shares it. If an agent faked the check on its own pull request, it would already have passed on the owner's.
@@ -295,7 +297,7 @@ Each step is its own pull request, except the first.
 
 1. **The identities.** The owner creates `krelbot-push`, signed in as `krelbot`. In the sandbox, check that it can push to the fork, that the owner's approval lets an agent's pull request merge, and go through the checklist in [#20](https://github.com/krelinga/krelbot/issues/20).
 2. **The shared checkout.** Claude Code edits a file on the runner, and the container sees it and can change it too. The existing container cases in `workflow/test.sh` cover this without model calls. This can still show that the plan does not work, so it comes early. It does not depend on step 3.
-3. **Reviews:** the new proof, the trigger by assigning, reviews under the name of `krelbot-reviews`, pull requests from `krelbot`'s forks, limits that come with the session, and the new merge rules. The setup script changes each repository's workflow file, rules and instructions for agents. Once every repository uses `v2`, the proxy drops identity tokens, requested reviewers and the old login.
+3. **Reviews:** the new proof, the trigger by assigning, reviews under the name of `krelbot-reviews`, pull requests from `krelbot`'s forks, limits that come with the session, clearing an earlier pass when a review starts, and the new merge rules. The setup script changes each repository's workflow file, rules and instructions for agents. Once every repository uses `v2`, the proxy drops identity tokens, requested reviewers and the old login.
 4. **The proxy, for issues:** issue sessions and the two new endpoints.
 5. **The workflow:** the loop, its prompts, and handing back. Try it in the sandbox.
 6. **The setup script and the guide, for issues:** the second workflow file, `CODEOWNERS`, the removed bypass, the settings for private repositories, and how to create the fork. Then turn it on in this repository.
@@ -309,6 +311,7 @@ Each step is its own pull request, except the first.
 - [ ] A comment from a stranger does not reach the agent, and an assignment or review by someone else starts no work.
 - [ ] An agent's pull request cannot merge without the owner's approval, and can with it.
 - [ ] The owner's own pull request can merge once the check passes, and not before.
+- [ ] A new review of a commit that has passed clears the pass before it starts. If GitHub refuses that, the review does not start.
 - [ ] No token that the proxy can get is able to push to the owner's repositories, merge, tag or change rulesets.
 - [ ] `/v1/gh/work` refuses to act on another issue or pull request.
 - [ ] A run stops if something else has pushed to its issue's branch, and continues after the owner assigns the issue again.
