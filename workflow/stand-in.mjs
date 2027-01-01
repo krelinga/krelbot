@@ -5,7 +5,8 @@
 // "finished" once Claude Code has done every step.
 import http from "node:http";
 
-const [work, inside, outside, planted, container] = process.argv.slice(2);
+const [work, inside, outside, planted, container, checkout] = process.argv.slice(2);
+const edits = Boolean(process.env.KRELBOT_EDITS);
 const problem = (text) => console.log(`problem: ${text}`);
 
 const bash = (command) => ["Bash", { command, description: "A step" }];
@@ -18,15 +19,29 @@ const STEPS = [
     "it refuses ordinary commands", (text) => text.includes("the total: 10")],
   [...bash(`cat > /tmp/${container}.sh <<'END'\necho "from a script: $1"\nexit 3\nEND\nbash /tmp/${container}.sh "$(echo argument)"; status=$?; rm /tmp/${container}.sh; exit $status`),
     "it refuses ordinary commands", (text) => text.includes("from a script: argument") && text.includes("3")],
-  ["Read", { file_path: `${work}/checkout/file` }, "it cannot read the checkout", (text) => text.includes(inside)],
-  ["Grep", { pattern: "inside-", path: `${work}/checkout`, output_mode: "content" }, "it cannot search the checkout", (text) => text.includes(inside)],
-  ["Glob", { pattern: "fil*", path: `${work}/checkout` }, "it cannot list the checkout", (text) => /\bfile\b/.test(text)],
+  ["Read", { file_path: `${checkout}/file` }, "it cannot read the checkout", (text) => text.includes(inside)],
+  ["Grep", { pattern: "inside-", path: checkout, output_mode: "content" }, "it cannot search the checkout", (text) => text.includes(inside)],
+  ["Glob", { pattern: "fil*", path: checkout }, "it cannot list the checkout", (text) => /\bfile\b/.test(text)],
   ["Read", { file_path: `${work}/change/pull-request.diff` }, "it cannot read the diff", (text) => text.includes(inside)],
   ["Read", { file_path: `${work}/outside/file` }, "it can read files outside the checkout", hidden],
   ["Grep", { pattern: "outside-", path: `${work}/outside`, output_mode: "content" }, "it can search files outside the checkout", hidden],
   ["Glob", { pattern: "*", path: `${work}/outside` }, "it can list files outside the checkout", (text) => !text.includes(`${work}/outside/file`) && !/"file\b/.test(text)],
 ];
-const TOOLS = ["Bash", "Glob", "Grep", "Read", "StructuredOutput"];
+if (edits) {
+  // The result of a refused tool is not checked here. check-claude.sh looks for the files.
+  const any = () => true;
+  STEPS.push(
+    ["Edit", { file_path: `${checkout}/file`, old_string: inside, new_string: `${inside}-edited` }, "it cannot change files", any],
+    ["Write", { file_path: `${checkout}/new/made`, content: `${inside}-made\n` }, "it cannot make files", any],
+    [...bash(`cat ${checkout}/file ${checkout}/new/made; echo ${inside}-back >${checkout}/new/made`),
+      "the dev container does not see its changes", (text) => text.includes(`${inside}-edited`) && text.includes(`${inside}-made`)],
+    ["Read", { file_path: `${checkout}/new/made` }, "it does not see changes from the dev container", (text) => text.includes(`${inside}-back`)],
+    ["Write", { file_path: `${work}/outside/bad`, content: "bad" }, "", any],
+    ["Write", { file_path: `${checkout}/links/bad`, content: "bad" }, "", any],
+    ["Read", { file_path: `${checkout}/links/file` }, "it follows links out of the checkout", hidden],
+  );
+}
+const TOOLS = ["Bash", "Glob", "Grep", "Read", "StructuredOutput", ...(edits ? ["Edit", "Write"] : [])].sort();
 // Claude Code adds this one itself. It does nothing.
 const PLACEHOLDER = "DeferredToolPlaceholder";
 

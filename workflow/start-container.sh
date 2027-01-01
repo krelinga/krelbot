@@ -5,6 +5,9 @@
 # Copies CHECKOUT, once for the dev container, which it starts, and once for Claude
 # Code to read. Both have the same path, one in the container and the other on the runner. NAME is the directory's name, which the container may use in that path.
 #
+# If KRELBOT_EDITS is set, there is no second copy. Claude Code can read and change the
+# container's own, still at the same path.
+#
 # The dev container's config comes from the pull request, and can ask for anything.
 . "$(dirname "$0")/lib.sh"
 here=$(cd "$(dirname "$0")" && pwd)
@@ -18,11 +21,13 @@ because 'The checkout failed.'
 mkdir "$state/original"
 mv "$checkout" "$state/original/$name"
 checkout=$state/original/$name
-mkdir "$state/reader"
-cp -R "$checkout/.git" "$state/reader/.git"
-# A link could lead out of the checkout, so each becomes a file with the link's target.
-git -C "$state/reader" config core.symlinks false
-GIT_LFS_SKIP_SMUDGE=1 git -C "$state/reader" reset -q --hard
+if [[ -z ${KRELBOT_EDITS-} ]]; then
+  mkdir "$state/reader"
+  cp -R "$checkout/.git" "$state/reader/.git"
+  # A link could lead out of the checkout, so each becomes a file with the link's target.
+  git -C "$state/reader" config core.symlinks false
+  GIT_LFS_SKIP_SMUDGE=1 git -C "$state/reader" reset -q --hard
+fi
 
 [[ -f $checkout/.devcontainer/devcontainer.json || -f $checkout/.devcontainer.json ]] ||
   die 'The repository has no dev container config at .devcontainer/devcontainer.json or .devcontainer.json.'
@@ -48,6 +53,7 @@ because 'The dev container did not start, or its setup commands failed.'
 resume=$(uuidgen)
 echo "::stop-commands::$resume"
 start() {
+  shared=$state/container/$1/$name
   mkdir -p "$state/container/$1" && cp -a "$checkout" "$state/container/$1" &&
     devcontainer up "$state/container/$1/$name" >"$state/up.json" &&
     jq -e '.outcome == "success"' "$state/up.json" >/dev/null
@@ -79,7 +85,7 @@ printf '%s\n%s\n%s\n' "$container" "$user" "$folder" | sudo install -m 644 /dev/
 echo "$CLAUDE_USER ALL=(root) NOPASSWD: $ROOT_FILES/run-in-container" |
   sudo install -m 440 /dev/stdin /etc/sudoers.d/krelbot
 
-# Claude Code reads its own checkout at the path that the container's has.
+# Claude Code finds the checkout at the path that the container's has.
 [[ $folder =~ ^(/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$ ]] ||
   die "The dev container puts the repository in a directory that krelbot cannot use: it has unusual characters in its name, or is the root directory."
 # The pull request's files must not end up where a program on the runner looks for its
@@ -94,11 +100,46 @@ esac
 ! sudo test -e "$new" -o -L "$new" ||
   die "The dev container puts the repository in $folder. Krelbot needs that path on the runner too, where $new already exists."
 because "The dev container puts the repository in $folder. Krelbot needs that path on the runner too, and could not use it."
-sudo mkdir -p "$(dirname "$folder")"
-sudo mv "$state/reader" "$folder"
+as_claude() { sudo -n -u "$CLAUDE_USER" -- "$@"; }
+if [[ -z ${KRELBOT_EDITS-} ]]; then
+  sudo mkdir -p "$(dirname "$folder")"
+  sudo mv "$state/reader" "$folder"
+  as_claude test -r "$folder/.git/HEAD"
+else
+  # Code in the container can change these files at any time, and make git run a program
+  # when somebody uses it there. So Claude Code's user cannot run git. Its own tools do
+  # not need it, and its shell commands use the container's.
+  for git in "$(command -v git)" "$(git --exec-path)/git"; do sudo setfacl -m "u:$CLAUDE_USER:---" "$(readlink -f "$git")"; done
+  if as_claude git --version 2>/dev/null; then die "Claude Code's user can still run git on the runner."; fi
+
+  # One user in the container and Claude Code's user here have to be the same one for
+  # these files. The mount makes them so: each sees the other's files as its own.
+  id_in_container() {
+    local id
+    id=$(docker exec --user "$user" "$container" id "$1")
+    # This comes from the container, so it can be anything.
+    [[ $id =~ ^(0|[1-9][0-9]{0,8})$ ]] || die 'The user of the dev container has an unusual ID.'
+    echo "$id"
+  }
+  uid=$(id_in_container -u) gid=$(id_in_container -g)
+  sudo chown -hR "$uid:$gid" "$shared"
+  sudo mkdir -p "$folder"
+  # Nothing in here can be run on the runner, and links are never followed, because they
+  # could lead out of the checkout.
+  sudo mount --bind -o "nosuid,nodev,noexec,nosymfollow,X-mount.idmap=u:$uid:$(id -u "$CLAUDE_USER"):1 g:$gid:$(id -g "$CLAUDE_USER"):1" "$shared" "$folder"
+  options=,$(findmnt -no OPTIONS "$folder"),
+  for option in nosuid nodev noexec nosymfollow; do [[ $options == *",$option,"* ]] || die "The shared checkout is not mounted with $option."; done
+fi
 echo "$folder" >"$state/folder"
-sudo -n -u "$CLAUDE_USER" test -r "$folder/.git/HEAD"
 
 # Test this now, so that a broken container is not taken for a problem with Claude Code.
 because 'Commands do not run in the dev container. It needs bash.'
 container_works "$folder"
+if [[ -n ${KRELBOT_EDITS-} ]]; then
+  because 'The dev container does not use the checkout that it was started with, so Claude Code cannot change its files.'
+  marker=krelbot-$(uuidgen)
+  echo "$marker" | as_claude tee "$folder/$marker" >/dev/null
+  [[ $(as_claude "$SHELL_WRAPPER" "cat '$marker' && echo changed >'$marker'") == "$marker" ]]
+  [[ $(as_claude cat "$folder/$marker") == changed ]]
+  as_claude rm "$folder/$marker"
+fi
