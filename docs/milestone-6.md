@@ -1,6 +1,6 @@
 # Milestone 6: work on issues
 
-Dec 31, 2026. Proposed, nothing is built yet. The first version, from December 28, had agents push to branches in the owner's repository. This one uses a fork. [What was decided](#what-was-decided) lists the choices the owner has made.
+Jan 1, 2027. Proposed, nothing is built yet. This is the third version. The first had agents push to branches in the owner's repository, and the second did not work for private repositories. [What was decided](#what-was-decided) lists the choices made so far, and [what was tested](#what-was-tested) says what they rest on.
 
 **Goal:** the owner assigns an issue to `krelbot`. Claude Code works on it in GitHub Actions, reports progress on the issue, and opens a pull request that krelbot has reviewed. When it needs the owner, it assigns the issue back.
 
@@ -8,26 +8,27 @@ This also gives agents their own GitHub identity, which is [issue #12](https://g
 
 ## Summary
 
-1. **Assigning the issue to `krelbot` starts the work,** and continues it after a question. A review by the owner on the agent's pull request continues it too.
-2. **Agents work in `krelbot`'s fork of the repository,** and open pull requests from there. So nothing that an agent holds can push to the owner's repository, and GitHub gives the workflows of such a pull request no secrets and no write access.
-3. **A new GitHub App does the writing,** not `krelbot`. GitHub does not let authors approve their own pull requests, so the author and the reviewer have to be different accounts.
-4. **The agent gets no GitHub credentials.** It edits, tests and commits in the dev container. A script outside the container pushes, comments and requests reviews.
-5. **The owner approves every pull request that an agent opens.** The owner becomes the code owner of every file, which GitHub can enforce once agents have their own identity.
+1. **Assigning `krelbot` starts everything:** work, when it is an issue, and a review, when it is a pull request. That goes for the owner's own pull requests too. Requesting `krelbot` as a reviewer goes away.
+2. **Agents work in `krelbot`'s fork of the repository.** `krelbot` is the author of their pull requests. GitHub gives the workflows of such a pull request no secrets and no write access.
+3. **Reviews come from an app, `krelbot-reviews`.** Merging depends on its check, not on a number of approvals.
+4. **The owner approves every pull request from an agent,** as the code owner of every file.
+5. **A job can write only to the fork.** Everything in the owner's repository goes through the proxy, and nothing in the proxy can push there either.
+6. **Jobs prove who they are without identity tokens,** because GitHub gives none to a pull request from a fork.
 
-This works for public repositories. [Private ones](#private-repositories) come later.
+Public and private repositories work the same way.
 
 ## What the owner sees
 
 1. The owner assigns an issue to `krelbot`.
 2. A comment appears on the issue, with a link to the run. It is edited as the work goes on, so progress does not send notifications.
-3. The agent works on the branch `krelbot/issue-N` in the fork, and opens a draft pull request that links to the issue. It requests `krelbot`, waits, and fixes what the review finds. It answers each review comment in its thread, saying what it changed or why it did not.
+3. The agent works on the branch `krelbot/issue-N` in the fork. A draft pull request appears that links to the issue. It is reviewed, and the agent fixes what the review finds. It answers each review comment in its thread, saying what it changed or why it did not.
 4. The run ends in one of three ways. Each posts a new comment, removes `krelbot` from the issue and assigns the owner:
 
 | How it ends | What the comment says |
 | --- | --- |
-| **Ready** | krelbot approved. The pull request is no longer a draft, so GitHub asks the owner for a review. If the issue needed no change to the code, the comment has the answer instead |
+| **Ready** | The review passed. The pull request is no longer a draft, so GitHub asks the owner for a review. If the issue needed no change to the code, the comment has the answer instead |
 | **Question** | What the agent needs to know, and what it has done so far |
-| **Stopped** | Why: a failure, the time or usage limit, or five reviews without an approval. It links to the log |
+| **Stopped** | Why: a failure, the time or usage limit, or five reviews without passing. It links to the log |
 
 To continue, the owner does one of these:
 
@@ -40,30 +41,26 @@ To stop a run, the owner cancels it in GitHub Actions.
 
 ## Who does what
 
-| Account | Role |
-| --- | --- |
-| `krelbot`, the user | Is assigned issues, because GitHub [allows only people with access](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/assigning-issues-and-pull-requests-to-other-github-users) as assignees. Owns the forks. Reviews, as now |
-| Krelbot's existing app | Posts reviews and the check, as now |
-| **A second app, for authors** (`krelbot-author`) | Pushes branches to the fork, opens pull requests, requests reviews, comments on issues and changes their assignees |
+| Identity | Role | Installed on | Access to code |
+| --- | --- | --- | --- |
+| `krelbot`, a user | Is assigned. Owns the forks, and is the author of agents' pull requests | | |
+| `krelbot-author`, an app | Writes the agent's comments, and changes assignees. Opens pull requests, through a login of `krelbot` | The owner's repositories and the forks | Read |
+| `krelbot-push`, a new app | Pushes to the forks | The forks only | Write, including workflows |
+| `krelbot-reviews`, the app that exists today | Posts reviews and the `krelbot/review` check, under its own name | The owner's repositories | Read |
 
-**Why a second app?** The rulesets accept the `krelbot/review` check from the existing app. If agents used that app too, one mistake in its permissions would let an author pass its own review. It would also need permission to push, which `krelbot`'s login would then have as well.
+**Why does `krelbot`, and not an app, open the pull requests?** A token of an app covers one account, so on a private repository it sees either the owner's repository or the fork. GitHub then refuses to open the pull request. A user can see both.
 
-**The new app is installed twice:** on the owner's repositories, and on `krelbot`'s account. An app can only do that if anyone may install it. The proxy gives out tokens only for the owner's repositories and their forks in `krelbot`'s account, so an installation by a stranger is worth nothing.
+**Why does an app review?** GitHub does not let authors approve or request changes on their own pull requests, and `krelbot` is the author. It also keeps the two sides of a discussion apart.
 
-An app has the same permissions wherever it is installed, so the proxy asks GitHub for narrower tokens:
+**Why a separate app to push?** An app has the same permissions wherever it is installed. If `krelbot-author` could push to the forks, its key could push to the owner's repositories too. `krelbot-push` belongs to the `krelbot` account and is private, so it cannot be installed anywhere else.
 
-| Token | Covers | Allows |
-| --- | --- | --- |
-| For pushing | The fork only | Contents and Workflows, write |
-| For everything else | The owner's repository only | Issues and Pull requests, write. Contents, Checks and Actions, read |
-
-In the sandbox, the second token could open the pull request, request `krelbot`, change assignees, and turn a draft on and off. GitHub refused when it tried to push or to merge.
+**`krelbot-author` has to be open to any account,** because it is installed on two. The proxy uses it only for the owner's repositories and their forks, so an installation by a stranger is worth nothing.
 
 ### Why a fork
 
-**An agent's workflows can run before anyone has read them.** On a branch in the owner's repository, a workflow can give itself write access to almost anything there. Packages are the worst case: on December 28, 2026, seven of the owner's repositories published to GitHub's registry, such as `linear-todoist-sync` and `claude-spool`. An agent that was taken over could replace the `latest` image, and whatever pulls it would run code that nobody reviewed. No ruleset covers packages.
+**An agent's workflows can run before anyone has read them.** On a branch in the owner's repository, a workflow can give itself write access to almost anything there. Packages are the worst case: on December 28, 2026, seven of the owner's repositories published to GitHub's registry, such as `linear-todoist-sync` and `claude-spool`. An agent that was taken over could replace the `latest` image, and whatever pulls it would run code that nobody reviewed.
 
-**From a fork, GitHub takes that away.** The same workflow, asking for the same permissions, in two pull requests in the sandbox:
+**From a fork, GitHub takes that away.** The same workflow, asking for the same permissions, in two pull requests:
 
 | | From a branch in the repository | From the fork |
 | --- | --- | --- |
@@ -72,23 +69,47 @@ In the sandbox, the second token could open the pull request, request `krelbot`,
 | Identity token | Yes | No |
 | Secrets | Yes | [No](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows) |
 
-So agents can change workflows without the owner's permission for each issue. The change takes effect when the owner approves and merges it. The first version of this plan needed a label for such issues, secrets moved into environments, and two rulesets. None of that is needed now.
+So agents may change workflows. The change takes effect when the owner approves and merges it.
 
 **What it costs:**
 
-- Each repository needs a fork, which the owner creates once, signed in as `krelbot`.
-- A repository's own checks cannot use secrets on an agent's pull request.
-- The proxy needs [another way to recognize a run](#runs-without-an-identity-token).
+- **The owner creates each fork once,** signed in as `krelbot`. A script could do it only if an app had administration permission, which it would then have on the owner's repositories too. With both apps installed on all of `krelbot`'s repositories, a new fork needs nothing else.
+- **A repository's own checks cannot use secrets** on an agent's pull request.
+- **Private repositories** need the setting [Run workflows from fork pull requests](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository), which is off by default. The two settings next to it, which would send write tokens and secrets, stay off. The setup script checks all three.
 
-**Actions stays off in the fork,** as GitHub sets it by default. A workflow there could not reach the owner's repository anyway.
+Actions stays off in the fork itself.
 
-### Private repositories
+## Who holds what
 
-Agents do not work on private repositories yet, and the proxy refuses to start. On December 31, 2026, those were 20 of the owner's 113. For them, GitHub has [separate settings](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository) for workflows from forks, which have not been tested, and `krelbot`'s account may need a paid plan for some features. krelbot still reviews the owner's pull requests there, as now.
+| Where | What it has |
+| --- | --- |
+| The dev container, where the agent's commands run | No credentials |
+| Claude Code, on the runner | A session token for model calls |
+| The job's script, on the runner | The repository's `GITHUB_TOKEN`, read-only. [The run's secret](#how-a-job-proves-who-it-is). While it pushes, a token of `krelbot-push` for this one fork |
+| The proxy | The owner's Claude token, the keys of the three apps, and `krelbot`'s login to `krelbot-author` |
+
+That login replaces the one of today, which belongs to `krelbot-reviews`.
 
 ## Starting a run
 
-Each repository adds a second workflow file:
+Each repository has two small workflow files. The one for reviews changes its trigger and its permissions:
+
+```yaml
+name: Krelbot review
+on:
+  pull_request:
+    types: [assigned]
+jobs:
+  review:
+    if: github.event.assignee.login == 'krelbot'
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    uses: krelinga/krelbot/.github/workflows/review.yml@v2
+```
+
+The one for issues is new:
 
 ```yaml
 name: Krelbot issue
@@ -102,43 +123,49 @@ jobs:
     # The proxy checks all of this again.
     if: >-
       github.actor == 'krelinga' && (github.event.assignee.login == 'krelbot' ||
-      (github.event.pull_request.user.login == 'krelbot-author[bot]' &&
+      (github.event.pull_request.user.login == 'krelbot' &&
       github.event.review.state != 'approved'))
     permissions:
       contents: read
+      issues: read
       pull-requests: read
-      id-token: write
-    uses: krelinga/krelbot/.github/workflows/issue.yml@v1
+      checks: read
+      actions: read
+    uses: krelinga/krelbot/.github/workflows/issue.yml@v2
 ```
 
-The proxy starts a session if [it can tell which run is asking](#runs-without-an-identity-token), and:
+**The tag is `v2`,** because a workflow cannot ask for more permissions than the file that calls it allows. Moving `v1` would break every repository that still has the old file. The proxy accepts both tags until all of them have changed. The ruleset that lets only the owner move `v1` has to cover `v2` too.
 
-- The run uses `issue.yml` at an approved version, for the event `issues` or `pull_request_review`.
-- **The owner started the run.** GitHub says who assigned the issue or submitted the review. Nobody else can spend the subscription, and an agent cannot start another one by assigning issues.
-- **It is the run's first attempt.** When someone else re-runs a job, GitHub still names the owner. So the button to re-run does nothing, and the owner assigns the issue again.
-- For an issue, GitHub confirms that it is open and assigned to `krelbot`. For a review, it confirms that the pull request is open, that the authors' app opened it, and that it comes from `krelbot/issue-N` in `krelbot`'s fork.
+### How a job proves who it is
 
-**One difference from krelbot's reviews:** when an issue is assigned, the identity token has no issue number, so the job has to send it. This happens before anything from the repository runs. A job that lied could only name another issue in the same repository that is assigned to `krelbot` too.
+Today, a job sends an identity token that GitHub signed. A job for a pull request from a fork gets none, so this replaces it, for every pull request and issue:
 
-### Runs without an identity token
+1. The job makes up a secret, and uploads an artifact that is named after the secret's hash.
+2. It sends the proxy the secret, its `GITHUB_TOKEN`, and the numbers of its run and of the issue or pull request.
+3. The proxy asks GitHub:
+   - **Whose token is it?** It has to act as `github-actions[bot]`, and to cover exactly one repository, which belongs to the owner.
+   - **Did this run upload the artifact?** GitHub records which run an artifact came from, and a job cannot add one to another run. Anyone may see the name, but it does not give away the secret.
+   - **What is the run?** It has to be still running, on GitHub's own machines, for the right event, and to call `review.yml` or `issue.yml` at an approved tag.
+   - **Is it about this pull request?** The record of a run from a fork does not give the number, so the proxy compares the commit.
+4. The secret then stands for the run in later requests, until the job ends. Claude Code's user cannot read it.
 
-GitHub gives no identity token to a run for a pull request from a fork. That covers two cases: **krelbot's review of an agent's pull request, and a run that the owner's review starts.** An assigned issue is not affected, because that run belongs to the default branch.
+The proxy reads all of this with the job's own token. Strangers who send requests therefore use up their own limits with GitHub, not krelbot's.
 
-In those two cases, the job sends its `GITHUB_TOKEN` and the numbers of its run and pull request instead. The token is read-only and stops working when the job ends. The proxy asks GitHub:
+**What this does not show** is which job in the run sent the secret. A changed workflow could add a job that claims the session and fakes the review of its own pull request. That is the same as taking over the runner, which is [already accepted](design.md#the-accepted-risk), and it cannot reach another pull request. The owner's approval guards against it.
 
-1. **Whose token is it?** It has to act as `github-actions[bot]`, and to cover exactly one repository, which belongs to the owner.
-2. **What is the run?** It has to be in that repository, still running, for the right event, and call `review.yml` or `issue.yml` at an approved version.
-3. **Which pull request?** GitHub's record of the run leaves out the number, so the proxy compares the commit. The pull request has to be open, from `krelbot`'s fork, and opened by the authors' app.
+**What is better than today:** a review job no longer has `id-token: write`. Code that took over its runner could use that to log in to any other service that trusts the repository.
 
-Each run still gets one session. **Every other pull request keeps needing an identity token,** including all of the owner's.
+### What the proxy allows
 
-**What this cannot show** is which job sent the token. A changed workflow in an agent's pull request could add a job that claims the session first. It could then fake the review of that pull request, or of another agent's that is being reviewed at the same time. After a review by the owner, it could claim the agent's own session. This is the same as taking over the runner, which is [already accepted](design.md#the-accepted-risk), and the owner's approval guards against it. If the owner ever stops approving every agent's pull request, this has to be replaced first, for example by reviewing in a separate repository.
+**A review** starts if the pull request is open and `krelbot` is assigned. The pull request has to come from a branch in the same repository, or from `krelbot`'s fork with `krelbot` as its author. All other forks are refused. When the review is posted, the proxy removes `krelbot` from the pull request, so that assigning it again starts the next one.
 
-**Strangers must not get a job to run,** because any job in the repository has such a token. So the setup script makes GitHub ask the owner before it runs a workflow for [any outside contributor](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository). A stranger's job still could not name its own pull request, only one of an agent's. In the sandbox, the authors' app did not have to wait for this approval.
+**Work on an issue** starts if:
 
-**Why not `pull_request_target`?** It would provide an identity token, but it runs with the repository's full trust next to a stranger's code, which GitHub warns about. The token also does not say which pull request it is for.
+- **The owner started the run.** GitHub's record of the run says who did. Nobody else can spend the subscription, and an agent cannot start another one by assigning issues.
+- **It is the run's first attempt.** When someone else re-runs a job, GitHub may still name the owner. So the button to re-run does nothing, and the owner assigns the issue again.
+- For an issue, it is open and assigned to `krelbot`. For a review by the owner, the pull request is open, `krelbot` is its author, and it comes from `krelbot/issue-N` in the fork.
 
-### One run at a time
+When an issue is assigned, GitHub's record of the run does not say which one, so the proxy has to believe the job. That workflow comes from the default branch, and sends the number before anything from the repository runs. A job that lied could only name another issue that is assigned to `krelbot`.
 
 Each issue has one run at a time. Different issues run at the same time, and share the subscription's usage limits.
 
@@ -147,7 +174,7 @@ Each issue has one run at a time. Different issues run at the same time, and sha
 On a public repository, anyone can open an issue or comment on one, and the agent treats what it reads as its task. So a script picks the text, and tells the agent what it left out:
 
 - **The issue, as it was when the owner assigned it.** That text is in the event. A stranger who edits their issue later does not change the task. A run that a review starts has to read the issue as it is now. If someone who cannot write to the repository has edited it since the owner last assigned it, the run stops and asks the owner to read it and assign it again.
-- **Comments and reviews only from people who can write to the repository,** and the authors' app. GitHub marks these people as `OWNER` or `COLLABORATOR`. It also has a mark `CONTRIBUTOR`, which does not count: it is for anyone who ever had a change merged.
+- **Comments and reviews only from people who can write to the repository,** `krelbot-author` and `krelbot-reviews`. GitHub marks these people as `OWNER` or `COLLABORATOR`. It also has a mark `CONTRIBUTOR`, which does not count: it is for anyone who ever had a change merged.
 
 The agent has internet access, as reviews do, so it can still read misleading text elsewhere.
 
@@ -155,19 +182,28 @@ The agent has internet access, as reviews do, so it can still read misleading te
 
 One job, on a GitHub-hosted runner. It uses the review job's scripts wherever it can:
 
-1. Start the session, and post the progress comment.
-2. Check out the issue's branch from the fork, or the default branch if there is none yet. If the default branch has moved on, the agent merges it in, and resolves any conflicts.
-3. Start the dev container, and check how Claude Code behaves.
-4. Repeat until the work is ready, or a limit is reached:
-   1. **Run Claude Code.** It works, commits, and returns one of `review`, `answer` or `question`, with a text for the pull request or the issue, and a reply to each review comment.
-   2. **Push the commits** to the fork. Open or update the pull request, and post the replies.
-   3. **Request `krelbot`,** and wait for the review and the repository's own checks.
-   4. **If there is something to fix,** continue the same Claude Code session with the findings and the failed checks.
-5. Hand the issue back. This step also runs after a failure or a cancellation, and pushes any commits first.
+| Step | Where | With what |
+| --- | --- | --- |
+| 1. Prove who it is, start the session, and post the progress comment | Runner and proxy | The run's secret, then `krelbot-author` |
+| 2. Check out the issue's branch from the fork, or the default branch if there is none yet | Runner | `GITHUB_TOKEN`, and a token of `krelbot-push` for a private fork |
+| 3. Start the dev container, and check how Claude Code behaves | Runner | Nothing |
+| 4. Run Claude Code. It works, commits, and returns one of `review`, `answer` or `question`, with a text for the pull request or the issue, and a reply to each review comment | Runner and dev container | The session token |
+| 5. Push the commits to the fork | Runner | A token of `krelbot-push` |
+| 6. Open the pull request, if there is none | Proxy | `krelbot`'s login to `krelbot-author` |
+| 7. Post the replies, and assign `krelbot` to the pull request | Proxy | `krelbot-author` |
+| 8. Review, in [a job of its own](#starting-a-run) | Another runner, and the proxy | Its own session, then `krelbot-reviews` |
+| 9. Wait for the review and the repository's own checks. If there is something to fix, continue the same Claude Code session at step 4 | Runner | `GITHUB_TOKEN` |
+| 10. Hand the issue back. This also runs after a failure or a cancellation, and pushes any commits first | Runner and proxy | As in steps 5 to 7 |
+
+If the default branch has moved on, the agent merges it in at step 4, and resolves any conflicts.
 
 **A script runs this loop, not the agent.** So the agent needs no tools for GitHub, and the limit of five reviews and the handing back do not depend on it following instructions.
 
+**The script goes by the check,** not by GitHub's summary of whether a pull request can be merged. That summary depends on who asks: it says "blocked" to a token that may not change workflows, if the pull request changes one.
+
 **Progress comes from a file.** The agent keeps a short checklist in a file outside the repository. The script copies it to the comment when it changes.
+
+While the job waits for a review, two runners are in use. On private repositories, both count towards the minutes that the owner's plan includes.
 
 ### Claude Code and the dev container
 
@@ -185,16 +221,21 @@ New scripts are in TypeScript. The existing ones stay in Bash until [#16](https:
 
 | Endpoint | What changes |
 | --- | --- |
-| `POST /v1/sessions` | Also accepts runs of `issue.yml`, and [runs without an identity token](#runs-without-an-identity-token), with the rules above. Reviews pull requests from a fork only if it is `krelbot`'s and the authors' app opened them |
+| `POST /v1/sessions` | Recognizes runs by [the new proof](#how-a-job-proves-who-it-is), and also starts sessions for `issue.yml` |
 | `POST /anthropic/v1/messages` | Nothing |
-| `POST /v1/gh/token` | **New.** Returns one of the two [tokens of the authors' app](#who-does-what). The run has to prove who it is again and have an issue session, and is given out only until the run hands the issue back |
-| `POST /v1/gh/reviews` | Also accepts reviews of agents' pull requests. It keeps refusing runs of `issue.yml` |
+| `POST /v1/gh/reviews` | Takes the run's secret. Posts as `krelbot-reviews`, and removes `krelbot` from the pull request |
+| `POST /v1/gh/push-token` | **New.** Returns a token of `krelbot-push` for the repository's fork only, which may write code and workflows |
+| `POST /v1/gh/work` | **New.** Does one of a few things in the owner's repository: update the progress comment, open the pull request or change its text, reply to a review comment, ask for a review, hand the issue back |
+
+**The last two work only for a run with an issue session,** until it hands the issue back. `/v1/gh/work` acts only on the issue of that run and its pull request. So a job never has a token that can write to the owner's repository, not even to its issues.
+
+GitHub's tokens last [one hour](https://docs.github.com/en/rest/apps/apps#create-an-installation-access-token-for-an-app). The script asks for one each time it pushes, and revokes it right after.
 
 ### Limits on model calls
 
 A session token for an issue is no stronger than one for a review: 60 minutes and 200 requests. A longer run gets a new one:
 
-- **Each round of Claude Code starts with a new session token,** for which the run has to prove who it is again. The token before it stops working. If a round runs out of time or requests, the next one continues the work.
+- **Each round of Claude Code starts with a new session token,** which the script asks for with the run's secret. The token before it stops working. If a round runs out of time or requests, the next one continues the work.
 - **A run gets at most six.** The proxy counts them.
 - **The last one ends when the issue is handed back.**
 
@@ -206,94 +247,101 @@ A leaked token is therefore worth at most what one from a review is. Code that t
 - They move out of `wrangler.jsonc`, and [`keep_vars`](https://developers.cloudflare.com/workers/wrangler/configuration/) is turned on, because a deployment would otherwise undo changes made in the dashboard.
 - The proxy sends the limits along with the session, and the scripts use those. **`review.yml` has to change for this:** it has its own copies today, 15 minutes for each pass, 32 for the step and 75 for the job. What stays in the workflows is GitHub's limit for each job, which is set high enough for the largest value that the proxy accepts.
 
-A separate endpoint for authors would not add anything: the proxy already knows from the token which run it belongs to, and what that run may do.
+## Merging
 
-### The GitHub token
+**Nothing depends on a number of approvals.** GitHub counts one from any account that can write code, so the count says less with every bot that is added. An approval from `krelbot-reviews` would not count anyway, and giving it write access for that is not worth it. Instead, the ruleset for the default branch requires:
 
-An app's token lasts [one hour](https://docs.github.com/en/rest/apps/apps#create-an-installation-access-token-for-an-app), so the script asks for one each time it has something to do on GitHub, and revokes it right after.
+- **The `krelbot/review` check,** and only from `krelbot-reviews`. It belongs to one commit, so a push clears it.
+- **A review from the code owner.** `CODEOWNERS` gets a line `* @krelinga`, in each repository where agents work. A push dismisses the approval. A repository can relax this later by changing that file.
 
-**This goes against a rule of the current design,** that a job can do nothing on GitHub except post its review through the proxy. Pushing through the proxy would keep that rule, but the proxy would have to handle git's own protocol. The token that can push reaches only the fork.
+| | Check failed | Check passed |
+| --- | --- | --- |
+| An agent's pull request | Blocked | Blocked until the owner approves |
+| The owner's own | Blocked | Can be merged. GitHub does not ask code owners to approve their own changes |
+
+The owner's bypass of code owner review is removed, as #12 asks. Until now, that review [has done nothing](milestone-4.md#setting-up-this-repository), because every pull request came from the owner's account.
+
+**The owner must not open a pull request from `krelbot`'s fork.** GitHub would not ask for the owner's approval there, and a faked review would be enough to merge an agent's code. The proxy refuses to review one, so the check never passes.
 
 ## What could go wrong
 
 | Risk | What limits it |
 | --- | --- |
 | Code in an ordinary container steals credentials | There are none in it |
-| Code takes over the runner, for example through Docker-in-Docker | [Accepted for reviews](design.md#the-accepted-risk). Here it can also request the two GitHub tokens. With those it can push anything to the fork, and write on the repository's issues and pull requests. It cannot push to the owner's repository, merge, tag, or publish packages |
-| An agent's workflow runs before the owner has read it | It has no secrets, no write access and no identity token. It can claim [a session](#runs-without-an-identity-token) |
-| The agent fakes krelbot's approval | The faked review counts, as it does today. The owner's approval is still needed |
-| The proxy is compromised | This gets worse. It can already approve, but could not push code. The new app's key can also push to the owner's repositories, for example to a pull request that the owner opened, and then merge it. The app can be removed in one place. A ruleset that lets only the owner push could close this, but it would block workflows that push, so it is left out |
+| Code takes over the runner, for example through Docker-in-Docker | [Accepted for reviews](design.md#the-accepted-risk). Here it can also push anything to the fork, and write misleading text on its own issue and pull request. It cannot touch other issues, push to the owner's repository, merge, tag or publish packages |
+| The agent fakes the review of its pull request | The faked check passes, as it can today. The owner's approval is still needed |
+| An agent's workflow runs before the owner has read it | It has no secrets, no write access and no identity token |
+| The proxy is compromised | It can read code, write on issues and pull requests, pass the check, and push to the forks. As today, it cannot push to the owner's repositories or merge there |
 | The agent runs in circles and uses up the subscription | Five reviews, 1,200 requests and 5 hours. Extra usage stays off, so it cannot cost money |
 | The runner disappears, and the issue stays assigned to `krelbot` | The owner removes `krelbot` and assigns it again. Commits since the last push are lost |
 
-### Keeping the owner's approval real
-
-Most of these rows depend on the owner's approval. Until now, code owner review [has done nothing](milestone-4.md#setting-up-this-repository), because every pull request came from the owner's account. So:
-
-- `CODEOWNERS` gets a line `* @krelinga`, in each repository where agents work. A repository can relax this later by changing that file. GitHub does not ask for this on the owner's own pull requests, so those merge as before.
-- The owner's bypass of code owner review is removed, as #12 asks.
-- Neither app, nor `krelbot`, is a code owner.
-- **krelbot reviews a pull request from the fork only if the authors' app opened it.** If the owner opened it, GitHub would not ask for the owner's approval, and a faked review would be enough to merge the agent's code. The proxy refuses, so nothing merges.
-
 ## What this leaves out
 
-- **Agents on the owner's computer.** They keep using the owner's login, and can still do whatever the owner can. A job proves who it is with GitHub's identity token, and a dev container on a computer has nothing like it. That stays in [#26](https://github.com/krelinga/krelbot/issues/26), so **this closes #12 only for agents that work on issues.**
+- **Agents on the owner's computer.** They keep using the owner's login, and can still do whatever the owner can. A job proves who it is through GitHub Actions, and a dev container on a computer has nothing like it. That stays in [#26](https://github.com/krelinga/krelbot/issues/26), so **this closes #12 only for agents that work on issues.**
 - **Starting work in other ways,** such as mentioning `krelbot`.
 - **krelbot reading the agent's replies.** The owner can read them, but krelbot starts each review from nothing until [#23](https://github.com/krelinga/krelbot/issues/23).
-- **Assignments and reviews by anyone except the owner** do not start a run.
-- **Private repositories,** see [above](#private-repositories).
+- **Assignments and reviews by anyone except the owner** do not start work on an issue.
 - **Cleaning up the fork.** Old branches stay there until someone deletes them.
-- **Publishing packages through the proxy.** Agents cannot reach packages now, so it is not needed here.
 - **Splitting an issue** into smaller ones, or one agent starting another.
 
 ## Build order
 
-Each step is its own pull request. The second can still show that the plan does not work, so it comes early.
+Each step is its own pull request, except the first.
 
-1. **The identity.** Mostly done: the app exists, and [what was tested](#what-was-tested) worked. What is left is to turn on code owner review for every file in the sandbox, and to go through the checklist in [#20](https://github.com/krelinga/krelbot/issues/20).
-2. **The shared checkout.** Claude Code edits a file on the runner, and the container sees it and can change it too. The existing container cases in `workflow/test.sh` cover this without model calls.
-3. **Reviews of agents' pull requests:** the proxy recognizes runs without an identity token, and `review.yml` sends what it needs. This includes taking the limits from the session. It can be tried in the sandbox with a pull request that the app opens by hand.
-4. **The proxy, for issues:** issue sessions and the token endpoint.
+1. **The identities.** The owner creates `krelbot-push`, signed in as `krelbot`. In the sandbox, check that it can push to the fork, that the owner's approval lets an agent's pull request merge, and go through the checklist in [#20](https://github.com/krelinga/krelbot/issues/20).
+2. **The shared checkout.** Claude Code edits a file on the runner, and the container sees it and can change it too. The existing container cases in `workflow/test.sh` cover this without model calls. This can still show that the plan does not work, so it comes early. It does not depend on step 3.
+3. **Reviews:** the new proof, the trigger by assigning, reviews under the name of `krelbot-reviews`, pull requests from `krelbot`'s forks, limits that come with the session, and the new merge rules. The setup script changes each repository's workflow file, rules and instructions for agents. Once every repository uses `v2`, the proxy drops identity tokens, requested reviewers and the old login.
+4. **The proxy, for issues:** issue sessions and the two new endpoints.
 5. **The workflow:** the loop, its prompts, and handing back. Try it in the sandbox.
-6. **The setup script and the guide:** the second workflow file, `CODEOWNERS`, the approval for outside contributors' workflows, the removed bypass, and access for the second app. The guide says how to create the fork. Then turn it on in this repository.
+6. **The setup script and the guide, for issues:** the second workflow file, `CODEOWNERS`, the removed bypass, the settings for private repositories, and how to create the fork. Then turn it on in this repository.
 
 **Done when:**
 
-- [ ] An issue goes from assignment to a pull request that krelbot approved, and the owner did nothing in between.
+- [ ] An issue goes from assignment to a pull request that passed its review, and the owner did nothing in between. This works in a public and in a private repository.
 - [ ] An issue with a gap in it comes back as a question, and continues after an answer.
 - [ ] The owner submits a review with comments, and the agent fixes or answers each one.
 - [ ] A run that fails, is cancelled or runs out of time hands the issue back.
-- [ ] A comment from a stranger does not reach the agent, and an assignment or review by someone else starts nothing.
-- [ ] An agent's pull request cannot merge without the owner's approval, and the agent's token can neither change the rulesets nor move `v1`.
-- [ ] Neither of the agent's tokens can push to the owner's repository, merge or tag.
+- [ ] A comment from a stranger does not reach the agent, and an assignment or review by someone else starts no work.
+- [ ] An agent's pull request cannot merge without the owner's approval, and can with it.
+- [ ] The owner's own pull request can merge once the check passes, and not before.
+- [ ] No token that the proxy can get is able to push to the owner's repositories, merge, tag or change rulesets.
+- [ ] `/v1/gh/work` refuses to act on another issue or pull request.
 - [ ] An agent changes a workflow. In its pull request, that workflow gets no secret, no write access and no identity token.
+- [ ] The proxy refuses a run whose artifact came from another run, a token from a stranger's repository, and a pull request from a stranger's fork or one that the owner opened from `krelbot`'s fork.
 - [ ] A re-run of an issue's job starts nothing, and an issue that a stranger has edited is handed back.
 - [ ] A limit changed in the dashboard applies without a deployment, and survives the next one.
-- [ ] krelbot refuses to review a pull request from a stranger's fork, or one that the owner opened from `krelbot`'s fork.
-- [ ] A stranger's `GITHUB_TOKEN`, from their own repository, starts nothing.
 
 ## What was tested
 
-In [krelbot-sandbox](https://github.com/krelinga/krelbot-sandbox) on December 31, 2026, with pull requests [#15](https://github.com/krelinga/krelbot-sandbox/pull/15) to [#18](https://github.com/krelinga/krelbot-sandbox/pull/18):
+On December 31, 2026 and January 1, 2027, in [krelbot-sandbox](https://github.com/krelinga/krelbot-sandbox) (pull requests 15 to 18, and 20) and in a private repository made for this. The comments on [#30](https://github.com/krelinga/krelbot/pull/30) have the details.
 
-- The authors' app pushes to the fork, including a workflow, and opens a pull request from there. The author is `krelbot-author`.
-- `krelbot`'s approval counts on that pull request. The approval was given by hand.
-- The app requests `krelbot`, and that starts the review workflow. It stops because it has no identity token.
-- The app turns a draft on and off, and assigns and unassigns `krelbot`.
-- The token for the owner's repository can neither push nor merge.
-- A job for the fork's pull request can show which repository it is in with its `GITHUB_TOKEN`. GitHub's record of the run names the workflow that it calls and the commit, but not the pull request.
-- A review by the owner starts a run that also has no identity token. GitHub's record names the owner, but gives the owner's repository instead of the fork, so the proxy must take the fork from the pull request.
-- With approval required for all outside contributors, the app's workflows still run at once.
-- Right after the default branch changes, a pull request can still run the workflow from before the change.
+**Pull requests from a fork:**
+
+- A workflow gets no identity token, no secrets and a read-only `GITHUB_TOKEN`, also in a private repository. This includes a run that a review by the owner starts, which was tried in the public one.
+- An app cannot open a pull request from a private fork: `not all refs are readable`. `krelbot` can, in the browser and through a login to an app.
+- With `krelbot-author` reduced to reading code, that login still opens pull requests, including one that changes a workflow. GitHub refuses when it creates a branch. The app can still comment and assign `krelbot`.
+- Assigning `krelbot` to a pull request starts a workflow.
+
+**The proof:**
+
+- `GITHUB_TOKEN` shows which repository it belongs to, and acts as `github-actions[bot]`.
+- While a job runs, GitHub already lists its artifact under the right run. This worked from a public fork, from a private one, and in a private repository's own pull request.
+- GitHub's record names the workflow that a run calls, the commit, and who started it, and the list of jobs shows whose machine it is. For a run that the owner's review starts, it gives the owner's repository instead of the fork, so the proxy must take the fork from the pull request.
+
+**Merging:**
+
+- Approvals count only from an app that can write code. `krelbot-author`'s did before it was reduced to reading, and not after. `krelbot-reviews`' did not.
+- The table under [Merging](#merging) is what GitHub showed, except that the owner's approval of an agent's pull request was not tried.
 
 ## Not proven yet
 
-- krelbot can review a draft.
+- The proxy's side of the proof. Only GitHub's answers were tried.
+- `krelbot-push`, which does not exist yet. `krelbot-author` pushed to the forks when it had the same permissions.
+- The owner's approval lets an agent's pull request merge.
+- krelbot can review a draft, and `krelbot-author` can still mark one as ready now that it only reads code.
 - The review job can check out a commit that is only in the fork.
-- The app's pull requests still run their workflows at once in a repository that it has never contributed to.
-- The identity token's `actor_id` is the person who assigned the issue.
-- A review starts a run while the pull request has merge conflicts. If not, the owner assigns the issue instead.
-- GitHub asks the owner for the code owner's review on an app's pull request, and blocks merging without it.
+- GitHub's record of a run names the person who assigned the issue.
+- A review by the owner starts a run in a private repository, and while the pull request has merge conflicts. If not, the owner assigns the issue instead.
 - A continued Claude Code session accepts `--json-schema`. If not, each round starts a new session that reads the branch and the findings.
 - Claude Code's editing tools work with `--restricted`, in a checkout that another user owns.
 - Six rounds of 200 requests, and 5 hours, are about right.
@@ -301,8 +349,17 @@ In [krelbot-sandbox](https://github.com/krelinga/krelbot-sandbox) on December 31
 ## What was decided
 
 - **The owner approves every pull request from an agent,** through `CODEOWNERS`, so that a repository can relax it later.
-- **Agents work in a fork,** which the owner suggested after asking about packages. So they may change workflows, without a label.
-- **The review stays on `pull_request`,** not `pull_request_target`.
+- **Merge rules do not count approvals,** and `krelbot-reviews` gets no write access.
+- **Agents work in a fork, and may change workflows.**
+- **Assigning `krelbot` starts reviews,** and they appear under the name of an app.
+- **Only the forks can be written to.** This is why there is a third app.
 - **The owner can change limits without a pull request.**
 - **A review by the owner starts a run,** not only an assignment.
 - **This closes #12.** Agents on the owner's computer are left to #26.
+
+**Tried or considered, and not used:**
+
+- **`pull_request_target`,** which would provide an identity token. It runs with the repository's full trust next to code from the pull request, which GitHub warns about.
+- **Branches in the owner's repository,** with a label that allows workflow changes, secrets in environments and more rulesets. The fork makes all of that unnecessary.
+- **Copying the branch from a private fork** into the owner's repository. It worked, but GitHub does not document it, and existing workflows would run an agent's code with their secrets.
+- **Publishing packages through the proxy.** Agents cannot reach packages now.
