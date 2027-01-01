@@ -201,6 +201,12 @@ If the default branch has moved on, the agent merges it in at step 4, and resolv
 
 **The script goes by the check,** not by GitHub's summary of whether a pull request can be merged. That summary depends on who asks: it says "blocked" to a token that may not change workflows, if the pull request changes one.
 
+**A review may end without a verdict, or never start.** The job must not wait for it until its own time runs out:
+
+- **It breaks off,** for example because the subscription's limit is reached or the dev container does not start. The proxy completes the check as cancelled, which does not count as a pass. The script stops and hands the issue back with the reason.
+- **It dies without telling the proxy.** The script also watches the review's run, and treats the end of the run in the same way.
+- **It never starts.** GitHub starts no workflow for a pull request with merge conflicts. If there is no run after a few minutes, the script looks for conflicts. The agent resolves them, and the script asks for the review again. Without conflicts, it hands the issue back.
+
 **Progress comes from a file.** The agent keeps a short checklist in a file outside the repository. The script copies it to the comment when it changes.
 
 While the job waits for a review, two runners are in use. On private repositories, both count towards the minutes that the owner's plan includes.
@@ -223,7 +229,7 @@ New scripts are in TypeScript. The existing ones stay in Bash until [#16](https:
 | --- | --- |
 | `POST /v1/sessions` | Recognizes runs by [the new proof](#how-a-job-proves-who-it-is), and also starts sessions for `issue.yml`. For a review, [clears an earlier pass](#merging) first |
 | `POST /anthropic/v1/messages` | Nothing |
-| `POST /v1/gh/reviews` | Takes the run's secret. Posts as `krelbot-reviews`, and removes `krelbot` from the pull request |
+| `POST /v1/gh/reviews` | Takes the run's secret. Posts as `krelbot-reviews`, completes the check as cancelled if there is no verdict, and removes `krelbot` from the pull request |
 | `POST /v1/gh/push-token` | **New.** Returns a token of `krelbot-push` for the repository's fork only, which may write code and workflows |
 | `POST /v1/gh/work` | **New.** Does one of a few things in the owner's repository: update the progress comment, open the pull request or change its text, reply to a review comment, ask for a review, hand the issue back |
 
@@ -295,7 +301,7 @@ This is accepted, because it takes both a faked review and somebody who reuses t
 
 Each step is its own pull request, except the first.
 
-1. **The identities.** The owner creates `krelbot-push`, signed in as `krelbot`. In the sandbox, check that it can push to the fork, that the owner's approval lets an agent's pull request merge, and go through the checklist in [#20](https://github.com/krelinga/krelbot/issues/20).
+1. **The identities.** Mostly done: the three apps exist, and the [tests](#what-was-tested) of their permissions and of the merge rules passed. What is left is the checklist in [#20](https://github.com/krelinga/krelbot/issues/20).
 2. **The shared checkout.** Claude Code edits a file on the runner, and the container sees it and can change it too. The existing container cases in `workflow/test.sh` cover this without model calls. This can still show that the plan does not work, so it comes early. It does not depend on step 3.
 3. **Reviews:** the new proof, the trigger by assigning, reviews under the name of `krelbot-reviews`, pull requests from `krelbot`'s forks, limits that come with the session, clearing an earlier pass when a review starts, and the new merge rules. The setup script changes each repository's workflow file, rules and instructions for agents. Once every repository uses `v2`, the proxy drops identity tokens, requested reviewers and the old login.
 4. **The proxy, for issues:** issue sessions and the two new endpoints.
@@ -308,6 +314,7 @@ Each step is its own pull request, except the first.
 - [ ] An issue with a gap in it comes back as a question, and continues after an answer.
 - [ ] The owner submits a review with comments, and the agent fixes or answers each one.
 - [ ] A run that fails, is cancelled or runs out of time hands the issue back.
+- [ ] A review that breaks off, and one that cannot start because of a merge conflict, do not leave the agent's job waiting.
 - [ ] A comment from a stranger does not reach the agent, and an assignment or review by someone else starts no work.
 - [ ] An agent's pull request cannot merge without the owner's approval, and can with it.
 - [ ] The owner's own pull request can merge once the check passes, and not before.
@@ -340,13 +347,15 @@ On December 31, 2026 and January 1, 2027, in [krelbot-sandbox](https://github.co
 **Merging:**
 
 - Approvals count only from an app that can write code. `krelbot-author`'s did before it was reduced to reading, and not after. `krelbot-reviews`' did not.
-- The table under [Merging](#merging) is what GitHub showed, except that the owner's approval of an agent's pull request was not tried.
+- The table under [Merging](#merging) is what GitHub showed. The owner's approval did unblock an agent's pull request.
+
+**Pushing:**
+
+- `krelbot-push` can push to a private fork with git, including a change to a workflow. It cannot see the owner's repository, and a push there fails.
 
 ## Not proven yet
 
 - The proxy's side of the proof. Only GitHub's answers were tried.
-- `krelbot-push`, which does not exist yet. `krelbot-author` pushed to the forks when it had the same permissions.
-- The owner's approval lets an agent's pull request merge.
 - krelbot can review a draft, and `krelbot-author` can still mark one as ready now that it only reads code.
 - The review job can check out a commit that is only in the fork.
 - GitHub's record of a run names the person who assigned the issue.
