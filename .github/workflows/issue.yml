@@ -1,0 +1,48 @@
+# A trial of the proxy's side of work on issues, without Claude. Only at the tag "next".
+# See docs/milestone-6.md.
+name: Krelbot issue
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  work:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      checks: read
+      actions: read
+    timeout-minutes: 30
+    env:
+      PROXY: https://krelbot-proxy.krelinga.workers.dev
+    steps:
+      - name: Check out krelbot
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: krelbot
+          persist-credentials: false
+      - name: Make a secret
+        id: secret
+        run: krelbot/workflow/make-secret.sh
+      - name: Show which run has the secret
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.secret.outputs.artifact }}
+          path: ${{ steps.secret.outputs.folder }}
+          if-no-files-found: error
+          retention-days: 1
+      - name: Work
+        id: work
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node krelbot/workflow/trial.ts work
+      - name: Hand the issue back, if that did not happen
+        if: ${{ always() && steps.work.outcome != 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node krelbot/workflow/trial.ts stop "${{ job.status }}"
