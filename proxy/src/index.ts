@@ -2,12 +2,14 @@
 // never have them. See "Auth proxy" in docs/design.md.
 
 import { forward } from "./anthropic.ts";
+import { postAssigned, startAssigned } from "./assigned.ts";
 import type { Env } from "./env.ts";
 import { getPullRequest, github, logIn, type PullRequest } from "./github.ts";
-import { bearer, hex, HttpError, refuse, sha256 } from "./http.ts";
-import { proveRun, readClaim, recallRun } from "./proof.ts";
+import { bearer, HttpError, refuse, sha256 } from "./http.ts";
+import { readClaim } from "./proof.ts";
 import { parseSubmission, withdrawal, writeCheck, writeReview } from "./review.ts";
 import { identifyRun } from "./run.ts";
+import { newSession } from "./session.ts";
 
 export { GitHubLogin } from "./github.ts";
 export { Session } from "./session.ts";
@@ -36,38 +38,22 @@ export default {
 
 async function startSession(request: Request, env: Env): Promise<Response> {
   const claim = await readClaim(request);
-  const run = claim
-    ? await proveRun(claim, (await request.json<{ pull?: unknown } | null>().catch(() => null))?.pull, env)
-    : await identifyRun(request, env);
+  if (claim) return startAssigned(claim, request, env);
+  const run = await identifyRun(request, env);
   const pull = await getPullRequest(await logIn(env), run.repository, run.pull);
   if (pull.state !== "open") throw refuse("the pull request is not open");
   if (pull.base.repo.id !== run.repositoryId || pull.head.repo?.id !== run.repositoryId) {
     throw refuse("pull requests from forks are not supported");
   }
-  if (run.head && (run.head.commit !== pull.head.sha || run.head.repositoryId !== pull.head.repo.id)) {
-    throw refuse("this run is for another pull request, or for an earlier commit of this one");
-  }
   if (!pull.requested_reviewers.some(({ login }) => login === env.REVIEWER)) {
     throw refuse(`${env.REVIEWER} is not a requested reviewer`);
   }
 
-  const secret = hex(crypto.getRandomValues(new Uint8Array(32)));
-  const expiresAt = Date.now() + env.SESSION_MINUTES * 60_000;
-  const started = await env.SESSIONS.getByName(run.id).start({
-    token: await sha256(secret),
-    commit: pull.head.sha,
-    base: pull.base.ref,
-    expiresAt,
-    run,
-  });
+  const { details, reply } = await newSession(env, run, pull);
+  const started = await env.SESSIONS.getByName(run.id).start(details);
   if (!started) throw new HttpError(409, "invalid_request_error", "this run already has a session");
   console.log({ event: "session started", repository: run.repository, pull: run.pull, run: run.id });
-  return Response.json({
-    token: `${run.id}-${secret}`,
-    commit: pull.head.sha,
-    base: pull.base.sha,
-    expires_at: new Date(expiresAt).toISOString(),
-  });
+  return Response.json(reply);
 }
 
 async function callClaude(request: Request, env: Env): Promise<Response> {
@@ -80,7 +66,8 @@ async function callClaude(request: Request, env: Env): Promise<Response> {
 
 async function postReview(request: Request, env: Env): Promise<Response> {
   const proof = await readClaim(request);
-  const run = proof ? await recallRun(proof, env) : await identifyRun(request, env);
+  if (proof) return postAssigned(proof, request, env);
+  const run = await identifyRun(request, env);
   const submission = parseSubmission(await request.json().catch(() => undefined));
   let token = await logIn(env);
   const pull = await getPullRequest(token, run.repository, run.pull);
@@ -124,6 +111,7 @@ async function postReview(request: Request, env: Env): Promise<Response> {
     // docs/design.md.
     approvable: pull.base.ref === pull.base.repo.default_branch,
     defaultBranch: pull.base.repo.default_branch,
+    byAssigning: false,
   });
   let { event } = reviews[0];
   let cleared = true;

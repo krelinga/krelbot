@@ -87,16 +87,6 @@ test("refuses requests without a usable proof, and spends none of krelbot's own 
   assert.equal(world.refreshes, 0, "krelbot's own login was used");
 });
 
-test("still requires a review request, and refuses pull requests from forks", async (t) => {
-  const world = await createWorld(t);
-  const { pull } = world;
-  world.pull = { ...pull, requested_reviewers: [] };
-  assert.equal((await world.send("/v1/sessions", proof(), { pull: 7 })).status, 403);
-  world.pull = { ...pull, head: { sha: "c0ffee", repo: { id: 43 } } };
-  world.job.run.head_repository = { id: 43 };
-  assert.match(await message(await world.send("/v1/sessions", proof(), { pull: 7 })), /forks/);
-});
-
 test("a run gets one session, however it writes its ID", async (t) => {
   const world = await createWorld(t);
   assert.equal((await world.send("/v1/sessions", proof(), { pull: 7 })).status, 200);

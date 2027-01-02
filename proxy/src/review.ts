@@ -29,6 +29,8 @@ export interface Target {
   // It targets the default branch. Others get no approval.
   approvable: boolean;
   defaultBranch: string;
+  // How to get another review: by assigning krelbot, or by requesting a review.
+  byAssigning: boolean;
 }
 
 const MAX_FINDINGS = 100;
@@ -60,14 +62,15 @@ export function parseSubmission(input: unknown): Submission {
   return { checked: input.checked, findings };
 }
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
+export const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 // Returns the review to post, and one to try if GitHub does not accept its comments.
 // One comment on a line outside the diff makes GitHub reject the whole review.
-export function writeReview(submission: Submission, commit: string, { outdated, approvable, defaultBranch }: Target): Review[] {
+export function writeReview(submission: Submission, commit: string, { outdated, approvable, defaultBranch, byAssigning }: Target): Review[] {
+  const again = `${byAssigning ? "Assign" : "Request"} \`krelbot\` again`;
   if ("failed" in submission) {
-    const body = `Krelbot could not finish this review: ${submission.failed}\n\nThis is not a verdict. Request \`krelbot\` again to retry.`;
+    const body = `Krelbot could not finish this review: ${submission.failed}\n\nThis is not a verdict. ${again} to retry.`;
     return [{ event: "COMMENT", body: shorten(body) }];
   }
   const { checked } = submission;
@@ -76,10 +79,10 @@ export function writeReview(submission: Submission, commit: string, { outdated, 
   const blocking = findings.filter((finding) => finding.blocking).length;
   const event = outdated ? "COMMENT" : blocking ? "REQUEST_CHANGES" : approvable ? "APPROVE" : "COMMENT";
   const summary = [
-    outdated && `**This is not a verdict.** The pull request changed during the review, which covers only ${commit}. Request \`krelbot\` again to review the current version.`,
+    outdated && `**This is not a verdict.** The pull request changed during the review, which covers only ${commit}. ${again} to review the current version.`,
     blocking ? `Found ${blocking} blocking ${blocking === 1 ? "problem" : "problems"}.` : "Found no blocking problems.",
     !outdated && !blocking && !approvable &&
-      `**This is not an approval.** Krelbot approves only pull requests that target \`${defaultBranch}\`. Once this one does, request \`krelbot\` again. An earlier request for changes from krelbot stays until krelbot approves.`,
+      `**This is not an approval.** Krelbot approves only pull requests that target \`${defaultBranch}\`. Once this one does, ${again.toLowerCase()}.${byAssigning ? "" : " An earlier request for changes from krelbot stays until krelbot approves."}`,
     `**Checked:** ${shorten(checked, MAX_TEXT)}`,
   ];
 
@@ -120,6 +123,25 @@ export const writeCheck = (state: "pending" | "success" | "failure", url: string
     ...(state === "pending" ? { status: "in_progress" } : { status: "completed", conclusion: state }),
   };
 };
+
+export type CheckState = "in_progress" | "success" | "failure" | "cancelled";
+
+// The same check for a review that was started by assigning krelbot. It is there from
+// the start. "cancelled" does not count as a pass, while "neutral" would.
+export const writeAssignedCheck = (state: CheckState, url: string) => ({
+  name: "krelbot/review",
+  details_url: url,
+  output: {
+    title: {
+      in_progress: "Reviewing. If this stays, assign krelbot again",
+      success: "Found no blocking problems",
+      failure: "Found blocking problems",
+      cancelled: "No verdict; see the pull request",
+    }[state],
+    summary: `See [the pull request](${url}).`,
+  },
+  ...(state === "in_progress" ? { status: state } : { status: "completed", conclusion: state }),
+});
 
 const place = ({ path, line }: Finding) => shorten(line === null ? path : `${path}:${line}`, MAX_TEXT);
 

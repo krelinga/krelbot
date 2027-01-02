@@ -61,7 +61,9 @@ The section that the script adds to `CLAUDE.md` tells agents how to request krel
 
 3. Request `krelbot` on an example in [krelbot-demo](https://github.com/krelinga/krelbot-demo/pulls), to see that it works.
 
-Once a newer release works, move the tag back to `main`.
+Once a newer release works, move the tag back to where it was.
+
+**Do not move `v1` to `main`,** which has [the next version](design.md#reviews-by-assignment) of the review job. It needs another workflow file in each repository. Start the branch in step 1 from `v1` instead.
 
 ## Removing krelbot
 

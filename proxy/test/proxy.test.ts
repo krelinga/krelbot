@@ -150,7 +150,7 @@ test("stops at the cap on model calls, even when they arrive together", async (t
 });
 
 test("stops model calls when the session expires, but still accepts the result", async (t) => {
-  const world = await createWorld(t, { SESSION_MINUTES: 0 });
+  const world = await createWorld(t, { SESSION_MINUTES: 0.0001 });
   const { token } = await world.start();
   const response = await world.post("/anthropic/v1/messages", token);
   assert.equal(response.status, 401);

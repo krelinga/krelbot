@@ -3,18 +3,20 @@
   "name": "krelbot-proxy",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
-  "secrets": { "required": ["CLAUDE_OAUTH_TOKEN", "GITHUB_REFRESH_TOKEN"] },
+  "secrets": { "required": ["CLAUDE_OAUTH_TOKEN", "GITHUB_REFRESH_TOKEN", "REVIEWS_KEY"] },
   "vars": {
     // The GitHub App's client ID, which is not a secret.
     "GITHUB_CLIENT_ID": "Iv23lis1eQevftoBoBP2",
     // Only repositories that this account owns are reviewed (krelinga).
     "OWNER_ID": "301524",
     "REVIEWER": "krelbot",
-    "WORKFLOWS": ["krelinga/krelbot/.github/workflows/review.yml@refs/tags/v1"],
-    // Limits for one review.
-    "MAX_REQUESTS": 200,
-    "SESSION_MINUTES": 60
+    "WORKFLOWS": [
+      "krelinga/krelbot/.github/workflows/review.yml@refs/tags/v1",
+      "krelinga/krelbot/.github/workflows/review.yml@refs/tags/v2"
+    ]
   },
+  // Keeps the limits that the owner set in the dashboard. See src/limits.ts.
+  "keep_vars": true,
   "durable_objects": {
     "bindings": [
       { "name": "SESSIONS", "class_name": "Session" },
