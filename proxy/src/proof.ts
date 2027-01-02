@@ -38,7 +38,8 @@ export const artifactName = (digest: string) => `krelbot-${digest}`;
 
 // Returns undefined if the request does not use this kind of proof.
 export async function readClaim(request: Request): Promise<Claim | undefined> {
-  const match = /^((\d+)-(\d+)-(\d+))\.([0-9a-f]{64})$/.exec(bearer(request) ?? "");
+  // The ID names the run's session, so there must be only one way to write it.
+  const match = /^(([1-9]\d*)-([1-9]\d*)-([1-9]\d*))\.([0-9a-f]{64})$/.exec(bearer(request) ?? "");
   if (!match) return undefined;
   const [, id, repositoryId, runId, attempt, secret] = match;
   const token = request.headers.get("x-github-token");

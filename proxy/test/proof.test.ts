@@ -97,6 +97,18 @@ test("still requires a review request, and refuses pull requests from forks", as
   assert.match(await message(await world.send("/v1/sessions", proof(), { pull: 7 })), /forks/);
 });
 
+test("a run gets one session, however it writes its ID", async (t) => {
+  const world = await createWorld(t);
+  assert.equal((await world.send("/v1/sessions", proof(), { pull: 7 })).status, 200);
+  assert.equal((await world.send("/v1/sessions", proof(), { pull: 7 })).status, 409);
+  const before = world.calls.length;
+  for (const id of ["042-1000-1", "42-01000-1", "42-1000-01", "42-1000-001", "42-1000-1.0", "+42-1000-1", "42-1e3-1"]) {
+    assert.equal((await world.send("/v1/sessions", proof({ id }), { pull: 7 })).status, 401, id);
+    assert.equal((await world.send("/v1/gh/reviews", proof({ id }), clean)).status, 401, id);
+  }
+  assert.equal(world.calls.length, before);
+});
+
 test("a run's secret works only for its own session, and until the run ends", async (t) => {
   const world = await createWorld(t);
   const post = (headers = proof()) => world.send("/v1/gh/reviews", headers, clean);
