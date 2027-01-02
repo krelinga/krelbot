@@ -69,6 +69,8 @@ grep -qx commit=c0ffee "$GITHUB_OUTPUT"
 check 'starting a session is tried again' finished 0 'pull 7,pull 7,pull 7' 403 dropped 200
 check 'a refused session fails the run' finished 1 'pull 7,pull 7,pull 7' 403 403 403
 check 'a session that was lost is not tried again' finished 1 'pull 7,pull 7' dropped 409
+! grep -F 42-1-1-t "$work/log" || { echo 'not ok - keeps the token of a lost session out of the log'; exit 1; }
+echo 'ok - keeps the token of a lost session out of the log'
 
 script=make-secret.sh
 check 'makes a secret' finished 0 ''

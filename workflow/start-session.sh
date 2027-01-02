@@ -12,7 +12,8 @@ for try in 1 2 3; do
   ((try == 1)) || sleep $((try * 5))
   status=$(call_proxy /v1/sessions "$state/pull.json" "$state/session.json") || status=none
   [[ $status != 200 && $status != 409 ]] || break
-  echo "HTTP $status: $(cat "$state/session.json" 2>/dev/null)"
+  # Not the whole reply: if the connection broke at its end, the token is in it.
+  echo "HTTP $status: $(jq -r '.error.message?' "$state/session.json" 2>/dev/null)"
 done
 [[ $status == 200 ]] || die "The proxy did not start a session: HTTP $status, $(jq -r .error.message "$state/session.json" || true)"
 echo "::add-mask::$(jq -r .token "$state/session.json")"
