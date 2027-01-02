@@ -16,9 +16,6 @@ export async function github(token: string, method: "GET" | "POST" | "PUT" | "PA
 
 export interface PullRequest {
   number: number;
-  node_id: string;
-  html_url: string;
-  draft: boolean;
   state: string;
   user: { login: string } | null;
   head: { ref: string; sha: string; repo: { id: number; owner: { login: string } } | null };
