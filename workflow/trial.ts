@@ -37,8 +37,11 @@ const gitEnv = {
   ...env,
   GIT_TERMINAL_PROMPT: "0",
   ...Object.fromEntries(["AUTHOR", "COMMITTER"].flatMap((who) => [[`GIT_${who}_NAME`, "krelbot"], [`GIT_${who}_EMAIL`, "374084110+krelbot@users.noreply.github.com"]])),
-  GIT_CONFIG_COUNT: "2",
+  GIT_CONFIG_COUNT: "3",
   ...Object.fromEntries(Object.entries(proof).flatMap(([name, value], at) => [[`GIT_CONFIG_KEY_${at}`, `http.${remote}.extraHeader`], [`GIT_CONFIG_VALUE_${at}`, `${name}: ${value}`]])),
+  // For reading the owner's repository, which may be private.
+  GIT_CONFIG_KEY_2: `http.${env.GITHUB_SERVER_URL}/.extraHeader`,
+  GIT_CONFIG_VALUE_2: `Authorization: Basic ${Buffer.from(`x-access-token:${env.GH_TOKEN}`).toString("base64")}`,
 };
 const git = (...args: string[]) => execFileSync("git", ["-C", folder, ...args], { env: gitEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 async function gitRemote(...args: string[]): Promise<void> {
