@@ -43,10 +43,27 @@ case $name in
 CONFIG
     ;;
   root) echo "{ $image, \"remoteUser\": \"root\", \"postCreateCommand\": \"git status\" }" >"$config" ;;
-  compose)
-    echo '{ "dockerComposeFile": "compose.yml", "service": "app", "workspaceFolder": "/work/app" }' >"$config"
-    printf 'services:\n  app:\n    image: debian:stable-slim\n    command: sleep infinity\n    volumes: ["..:/work/app"]\n  other:\n    image: nginx:alpine\n' \
-      >"$repo/.devcontainer/compose.yml" ;;
+  compose) # The database keeps private files in the repository, and others come and go there.
+    echo '{ "dockerComposeFile": "compose.yml", "service": "app", "workspaceFolder": "/work/app", "postCreateCommand": "until [ -e data/ready ]; do sleep 0.1; done" }' >"$config"
+    cat >"$repo/.devcontainer/compose.yml" <<'COMPOSE'
+services:
+  app:
+    image: debian:stable-slim
+    command: sleep infinity
+    volumes: ["..:/work/app"]
+  other:
+    image: nginx:alpine
+  database:
+    image: debian:stable-slim
+    volumes: ["../data:/data"]
+    command:
+      - bash
+      - -c
+      - |
+        umask 077; echo secret >/data/private; chown 999:999 /data/private; touch /data/ready
+        while true; do mkdir /data/busy; touch /data/busy/{1..500}; rm -r /data/busy; done
+COMPOSE
+    ;;
   docker) echo "{ $image, \"remoteUser\": \"root\", \"features\": { \"ghcr.io/devcontainers/features/docker-in-docker:2\": {} } }" >"$config" ;;
   no-config) wanted='The repository has no dev container config*' ;;
   no-bash) echo '{ "image": "alpine" }' >"$config"; wanted='Commands do not run in the dev container. It needs bash.' ;;
@@ -166,6 +183,12 @@ else
     run 'sudo sh -c "echo root >by-root"' >/dev/null
     expect 'files of another user in the container can be read, and changed there' $'root\n*denied*\nok' \
       "$(as_claude cat "$folder/by-root"; write by-root x; run 'sudo sh -c "echo x >>by-root" && echo ok')"
+  fi
+  if [[ $name == compose ]]; then
+    database=$(docker ps -q --filter label=com.docker.compose.service=database)
+    expect 'another service keeps its private files' '999 secret' \
+      "$(docker exec --user 999 "$database" sh -c 'echo "$(stat -c %u /data/private) $(cat /data/private)"' 2>&1)"
+    expect 'Claude Code cannot read them' '*Permission denied*' "$(as_claude cat "$folder/data/private" 2>&1)"
   fi
   run 'rm -rf private d environ tool by-root; chmod 644 tracked' >/dev/null
 fi
