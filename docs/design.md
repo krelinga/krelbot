@@ -221,7 +221,7 @@ The proxy streams model calls through to Anthropic, but it is not a general GitH
 | `POST /anthropic/v1/messages` | Session token | Swaps in the subscription token and streams the response |
 | `POST /v1/gh/reviews` | The run’s secret | Applies the verdict rules, posts the review, sets the check and unassigns `krelbot` |
 
-The proxy also has sessions for work on issues, and a git remote under `/v1/git/` for `krelbot`’s forks. Nothing uses them yet, and [milestone 6](milestone-6.md#the-proxy) describes them.
+The proxy also has sessions for work on issues, a git remote under `/v1/git/` for `krelbot`’s forks, and `/v1/gh/work`, which writes on the issue and its pull request. Nothing uses them yet, and [milestone 6](milestone-6.md#the-proxy) describes them.
 
 ### Recognizing a run
 
@@ -265,7 +265,7 @@ The proxy is a TypeScript Cloudflare Worker with SQLite-backed Durable Objects, 
 
 - **Long streams work.** Workers have [no hard time limit while the caller stays connected](https://developers.cloudflare.com/workers/platform/limits/), and waiting on Anthropic does not count as CPU time.
 - **Sessions are isolated.** Each run gets its own Durable Object, holding its PR, commit, expiry and request count.
-- **Secrets are few.** They are all stored as Worker secrets: the Claude token (`CLAUDE_OAUTH_TOKEN`), and the private keys of `krelbot-reviews` (`REVIEWS_KEY`) and `krelbot-push` (`PUSH_KEY`), in PKCS #8 format.
+- **Secrets are few.** They are all stored as Worker secrets: the Claude token (`CLAUDE_OAUTH_TOKEN`), the private keys of `krelbot-reviews` (`REVIEWS_KEY`), `krelbot-push` (`PUSH_KEY`) and `krelbot-author` (`AUTHOR_KEY`), in PKCS #8 format, and the token that starts `krelbot`’s login to `krelbot-author` (`AUTHOR_REFRESH_TOKEN`).
 
 The proxy runs on Cloudflare’s [paid plan](https://developers.cloudflare.com/workers/platform/pricing/), which starts at $5 a month and allows 30 seconds of CPU time per request. The free plan allows 10 ms. The proxy was built to fit that, so it passes response streams through without parsing them. In [milestone 4](milestone-4.md#what-the-tests-showed), model calls took 1–4 ms, but approvals took 6–11 ms.
 

@@ -20,6 +20,10 @@ export class Issue extends DurableObject<Env> {
     await this.save({ ...(await this.state()), run });
   }
 
+  async belongsTo(run: string): Promise<boolean> {
+    return (await this.state())?.run === run;
+  }
+
   // Whether a run may go on from this commit, or from no branch. The owner accepts a
   // commit that the proxy does not know by assigning the issue again.
   async accept(run: string, commit: string | undefined, assigned: boolean): Promise<"ok" | "replaced" | "moved"> {

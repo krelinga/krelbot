@@ -10,6 +10,7 @@ const ALGORITHM = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
 
 const APPS = {
   "krelbot-reviews": { clientId: "GITHUB_CLIENT_ID", key: "REVIEWS_KEY" },
+  "krelbot-author": { clientId: "AUTHOR_CLIENT_ID", key: "AUTHOR_KEY" },
   "krelbot-push": { clientId: "PUSH_CLIENT_ID", key: "PUSH_KEY" },
 } as const;
 
@@ -19,6 +20,11 @@ type Permissions = Record<string, "read" | "write">;
 // pull requests and set checks.
 export const logInAsApp = (env: Env, { repository, repositoryId }: Run) =>
   logIn(env, "krelbot-reviews", `/repos/${repository}/installation`, { checks: "write", pull_requests: "write" }, repositoryId);
+
+// Returns a token of krelbot-author for the run's repository, which can write on its
+// issues and pull requests.
+export const logInAsAuthor = (env: Env, { repository, repositoryId }: Run) =>
+  logIn(env, "krelbot-author", `/repos/${repository}/installation`, { issues: "write", pull_requests: "write" }, repositoryId);
 
 // Returns a token of krelbot-push, which is installed only on krelbot's own account. It
 // is for one fork, or for all of them to find or create one.

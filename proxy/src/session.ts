@@ -27,9 +27,19 @@ interface State extends Partial<ReviewDetails> {
   // For work on an issue: how many tokens it has had, and where it pushes.
   tokens?: number;
   fork?: Fork;
+  work?: Work;
   reviewed?: boolean;
   // The check that says whether this review passed.
   check?: number;
+}
+
+// What a run has done on GitHub for its issue.
+export interface Work {
+  // The progress comment.
+  comment?: number;
+  reviews: number;
+  // Whether the closing comment was sent, and whether the issue has been handed back.
+  end?: "commented" | "done";
 }
 
 // Makes a session token. Returns what the proxy keeps, and what the job gets.
@@ -59,19 +69,41 @@ export class Session extends DurableObject<Env> {
 
   // The same for work on an issue, which gets its tokens later.
   async startWork(run: Run): Promise<boolean> {
-    return this.create({ run, requests: 0, tokens: 0 });
+    return this.create({ run, requests: 0, tokens: 0, work: { reviews: 0 } });
   }
 
   // Replaces the token. Returns false if the run has had as many as it may.
   async renew(details: TokenDetails, fork: Fork, most: number): Promise<boolean> {
     const state = await this.state();
-    if (state?.tokens === undefined || state.tokens >= most) return false;
+    if (state?.tokens === undefined || state.tokens >= most || state.work?.end === "done") return false;
     await this.save({ ...state, ...details, fork, requests: 0, tokens: state.tokens + 1 });
     return true;
   }
 
   async fork(): Promise<Fork | undefined> {
     return (await this.state())?.fork;
+  }
+
+  // Returns undefined for a review, and once the issue has been handed back.
+  async work(): Promise<Work | undefined> {
+    const work = (await this.state())?.work;
+    return work?.end === "done" ? undefined : work;
+  }
+
+  // Ending the work also ends the session token, and pushing.
+  async recordWork(changes: Partial<Work>): Promise<void> {
+    const state = await this.state();
+    if (!state?.work) return;
+    const work = { ...state.work, ...changes };
+    await this.save({ ...state, work, ...(work.end === "done" && { token: undefined, fork: undefined }) });
+  }
+
+  // Counts one review of the run's pull request, if it is allowed.
+  async countReview(most: number): Promise<boolean> {
+    const state = await this.state();
+    if (!state?.work || state.work.reviews >= most) return false;
+    await this.save({ ...state, work: { ...state.work, reviews: state.work.reviews + 1 } });
+    return true;
   }
 
   // Counts one model call, if it is allowed.

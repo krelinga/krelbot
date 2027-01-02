@@ -33,7 +33,7 @@ export interface Target {
 
 const MAX_FINDINGS = 100;
 // GitHub's limit is 65,536 characters.
-const MAX_BODY = 60_000;
+export const MAX_BODY = 60_000;
 const MAX_TEXT = 4_000;
 
 export function parseSubmission(input: unknown): Submission {
@@ -124,5 +124,5 @@ const place = ({ path, line }: Finding) => shorten(line === null ? path : `${pat
 const describe = ({ title, blocking, scenario, evidence, resolution }: Finding) =>
   [`**${blocking ? "Blocking" : "Minor"}: ${shorten(title, MAX_TEXT)}**`, shorten(scenario, MAX_TEXT), `**Evidence:** ${shorten(evidence, MAX_TEXT)}`, `**To resolve:** ${shorten(resolution, MAX_TEXT)}`].join("\n\n");
 
-const shorten = (text: string, limit = MAX_BODY) =>
+export const shorten = (text: string, limit = MAX_BODY) =>
   text.length > limit ? `${text.slice(0, limit).toWellFormed()}\n\n(Cut off because it is too long.)` : text;

@@ -11,14 +11,17 @@ import { findRun, proveRun, readClaim, recallRun, type Run } from "./proof.ts";
 import { type CheckState, isObject, parseSubmission, writeCheck, writeReview } from "./review.ts";
 import { newSession } from "./session.ts";
 import { continueWork, startWork } from "./work.ts";
+import { postWork } from "./write.ts";
 
 export { Issue } from "./issue.ts";
+export { AuthorLogin } from "./login.ts";
 export { Session } from "./session.ts";
 
 const ROUTES: Record<string, (request: Request, env: Env) => Promise<Response>> = {
   "/v1/sessions": startSession,
   "/anthropic/v1/messages": callClaude,
   "/v1/gh/reviews": postReview,
+  "/v1/gh/work": postWork,
 };
 
 export default {
