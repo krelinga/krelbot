@@ -5,6 +5,7 @@ import { forward } from "./anthropic.ts";
 import type { Env } from "./env.ts";
 import { getPullRequest, github, logIn, type PullRequest } from "./github.ts";
 import { bearer, hex, HttpError, refuse, sha256 } from "./http.ts";
+import { proveRun, readClaim, recallRun } from "./proof.ts";
 import { parseSubmission, withdrawal, writeCheck, writeReview } from "./review.ts";
 import { identifyRun } from "./run.ts";
 
@@ -34,11 +35,17 @@ export default {
 } satisfies ExportedHandler<Env>;
 
 async function startSession(request: Request, env: Env): Promise<Response> {
-  const run = await identifyRun(request, env);
+  const claim = await readClaim(request);
+  const run = claim
+    ? await proveRun(claim, (await request.json<{ pull?: unknown } | null>().catch(() => null))?.pull, env)
+    : await identifyRun(request, env);
   const pull = await getPullRequest(await logIn(env), run.repository, run.pull);
   if (pull.state !== "open") throw refuse("the pull request is not open");
   if (pull.base.repo.id !== run.repositoryId || pull.head.repo?.id !== run.repositoryId) {
     throw refuse("pull requests from forks are not supported");
+  }
+  if (run.head && (run.head.commit !== pull.head.sha || run.head.repositoryId !== pull.head.repo.id)) {
+    throw refuse("this run is for another pull request, or for an earlier commit of this one");
   }
   if (!pull.requested_reviewers.some(({ login }) => login === env.REVIEWER)) {
     throw refuse(`${env.REVIEWER} is not a requested reviewer`);
@@ -51,6 +58,7 @@ async function startSession(request: Request, env: Env): Promise<Response> {
     commit: pull.head.sha,
     base: pull.base.ref,
     expiresAt,
+    run,
   });
   if (!started) throw new HttpError(409, "invalid_request_error", "this run already has a session");
   console.log({ event: "session started", repository: run.repository, pull: run.pull, run: run.id });
@@ -71,7 +79,8 @@ async function callClaude(request: Request, env: Env): Promise<Response> {
 }
 
 async function postReview(request: Request, env: Env): Promise<Response> {
-  const run = await identifyRun(request, env);
+  const proof = await readClaim(request);
+  const run = proof ? await recallRun(proof, env) : await identifyRun(request, env);
   const submission = parseSubmission(await request.json().catch(() => undefined));
   let token = await logIn(env);
   const pull = await getPullRequest(token, run.repository, run.pull);
