@@ -1,6 +1,6 @@
 # Milestone 6: work on issues
 
-Jan 1, 2027. Proposed, nothing is built yet. This is the third version. The first had agents push to branches in the owner's repository, and the second did not work for private repositories. [What was decided](#what-was-decided) lists the choices made so far, and [what was tested](#what-was-tested) says what they rest on.
+Jan 1, 2027. Proposed, nothing is built yet. This is the third version. The first had agents push to branches in the owner's repository, and the second did not work for private repositories. On Jan 2, 2027, it changed so that jobs push through the proxy, and the proxy creates the forks of public repositories. [What was decided](#what-was-decided) lists the choices made so far, and [what was tested](#what-was-tested) says what they rest on.
 
 **Goal:** the owner assigns an issue to `krelbot`. Claude Code works on it in GitHub Actions, reports progress on the issue, and opens a pull request that krelbot has reviewed. When it needs the owner, it assigns the issue back.
 
@@ -12,7 +12,7 @@ This also gives agents their own GitHub identity, which is [issue #12](https://g
 2. **Agents work in `krelbot`'s fork of the repository.** `krelbot` is the author of their pull requests. GitHub gives the workflows of such a pull request no secrets and no write access.
 3. **Reviews come from an app, `krelbot-reviews`.** Merging depends on its check, not on a number of approvals.
 4. **The owner approves every pull request from an agent,** as the code owner of every file.
-5. **A job can write only to the fork.** Everything in the owner's repository goes through the proxy, and nothing in the proxy can push there either.
+5. **A job can push only to its own issue's branch in the fork,** and only [through the proxy](#pushing-through-the-proxy). Everything in the owner's repository goes through the proxy too, and nothing in the proxy can push there.
 6. **Jobs prove who they are without identity tokens,** because GitHub gives none to a pull request from a fork.
 
 Public and private repositories work the same way.
@@ -45,7 +45,7 @@ To stop a run, the owner cancels it in GitHub Actions.
 | --- | --- | --- | --- |
 | `krelbot`, a user | Is assigned. Owns the forks, and is the author of agents' pull requests | | |
 | `krelbot-author`, an app | Writes the agent's comments, and changes assignees. Opens pull requests, through a login of `krelbot` | The owner's repositories and the forks | Read |
-| `krelbot-push`, a new app | Pushes to the forks | The forks only | Write, including workflows |
+| `krelbot-push`, a new app | Creates the forks of public repositories, and pushes to all forks | `krelbot`'s account only, for all repositories | Write, including workflows. Also "Repository creation" |
 | `krelbot-reviews`, the app that exists today | Posts reviews and the `krelbot/review` check, under its own name | The owner's repositories | Read |
 
 **Why does `krelbot`, and not an app, open the pull requests?** A token of an app covers one account, so on a private repository it sees either the owner's repository or the fork. GitHub then refuses to open the pull request. A user can see both.
@@ -73,11 +73,22 @@ So agents may change workflows. The change takes effect when the owner approves 
 
 **What it costs:**
 
-- **The owner creates each fork once,** signed in as `krelbot`. A script could do it only if an app had administration permission, which it would then have on the owner's repositories too. With both apps installed on all of `krelbot`'s repositories, a new fork needs nothing else.
+- **Each repository needs a fork,** but only once. [The proxy creates it](#creating-the-fork) if the repository is public. The owner does it for a private one.
 - **A repository's own checks cannot use secrets** on an agent's pull request.
 - **Private repositories** need the setting [Run workflows from fork pull requests](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository), which is off by default. The two settings next to it, which would send write tokens and secrets, stay off. The setup script checks all three.
 
 Actions stays off in the fork itself.
+
+### Creating the fork
+
+Most of the owner's repositories are public. Once one of those is set up, the owner does nothing except assign issues.
+
+- **Public repository:** when a run starts and there is no fork, the proxy creates one with `krelbot-push`, with only the default branch. GitHub may take a few minutes, so the script waits for up to 5. After that, it hands the issue back.
+- **Private repository:** the proxy hands the issue back, with a link to GitHub's page for creating the fork. The owner does that once, signed in as `krelbot`, and assigns the issue again. GitHub [does not let an app](https://docs.github.com/en/rest/repos/forks#create-a-fork) fork a private repository into another account.
+
+**The app does not need administration permission for this.** GitHub has a [narrower one](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app), "Repository creation". The app is installed only on `krelbot`'s account, so it can create repositories only there. The tokens that the proxy uses for pushing leave this permission out.
+
+**The proxy uses a repository only if GitHub says that it is a fork of the right one,** and that `krelbot` owns it. A matching name is not enough.
 
 ## Who holds what
 
@@ -85,7 +96,7 @@ Actions stays off in the fork itself.
 | --- | --- |
 | The dev container, where the agent's commands run | No credentials |
 | Claude Code, on the runner | A session token for model calls |
-| The job's script, on the runner | The repository's `GITHUB_TOKEN`, read-only. [The run's secret](#how-a-job-proves-who-it-is). While it pushes, a token of `krelbot-push` for this one fork |
+| The job's script, on the runner | The repository's `GITHUB_TOKEN`, read-only. [The run's secret](#how-a-job-proves-who-it-is). It never has a token that can push |
 | The proxy | The owner's Claude token, the keys of the three apps, and `krelbot`'s login to `krelbot-author` |
 
 That login replaces the one of today, which belongs to `krelbot-reviews`.
@@ -184,11 +195,11 @@ One job, on a GitHub-hosted runner. It uses the review job's scripts wherever it
 
 | Step | Where | With what |
 | --- | --- | --- |
-| 1. Prove who it is, start the session, and post the progress comment | Runner and proxy | The run's secret, then `krelbot-author` |
-| 2. Check out the issue's branch from the fork, or the default branch if there is none yet | Runner | `GITHUB_TOKEN`, and a token of `krelbot-push` for a private fork |
+| 1. Prove who it is, start the session, post the progress comment, and create the fork if it is missing | Runner and proxy | The run's secret, then `krelbot-author` and `krelbot-push` |
+| 2. Check out the issue's branch from the fork, or the default branch if there is none yet | Runner and proxy | `GITHUB_TOKEN` for the owner's repository. The run's secret for the fork |
 | 3. Start the dev container, and check how Claude Code behaves | Runner | Nothing |
 | 4. Run Claude Code. It works, commits, and returns one of `review`, `answer` or `question`, with a text for the pull request or the issue, and a reply to each review comment | Runner and dev container | The session token |
-| 5. Push the commits to the fork | Runner | A token of `krelbot-push` |
+| 5. Push the commits to the fork | Runner and proxy | The run's secret, then `krelbot-push` |
 | 6. Open the pull request, if there is none | Proxy | `krelbot`'s login to `krelbot-author` |
 | 7. Post the replies, and assign `krelbot` to the pull request | Proxy | `krelbot-author` |
 | 8. Review, in [a job of its own](#starting-a-run) | Another runner, and the proxy | Its own session, then `krelbot-reviews` |
@@ -227,17 +238,32 @@ New scripts are in TypeScript. The existing ones stay in Bash until [#16](https:
 
 | Endpoint | What changes |
 | --- | --- |
-| `POST /v1/sessions` | Recognizes runs by [the new proof](#how-a-job-proves-who-it-is), and also starts sessions for `issue.yml`. For a review, [clears an earlier pass](#merging) first |
+| `POST /v1/sessions` | Recognizes runs by [the new proof](#how-a-job-proves-who-it-is), and also starts sessions for `issue.yml`, where it [creates a missing fork](#creating-the-fork). For a review, [clears an earlier pass](#merging) first |
 | `POST /anthropic/v1/messages` | Nothing |
 | `POST /v1/gh/reviews` | Takes the run's secret. Posts as `krelbot-reviews`, completes the check as cancelled if there is no verdict, and removes `krelbot` from the pull request |
-| `POST /v1/gh/push-token` | **New.** Returns a token of `krelbot-push` for the repository's fork only, which may write code and workflows |
+| `/v1/git/` | **New.** A git remote for the run's fork. [Passes on](#pushing-through-the-proxy) fetches, and pushes to the issue's branch |
 | `POST /v1/gh/work` | **New.** Does one of a few things in the owner's repository: update the progress comment, open the pull request or change its text, reply to a review comment, ask for a review, hand the issue back |
 
 **The last two work only for a run with an issue session,** until it hands the issue back. `/v1/gh/work` acts only on the issue of that run and its pull request. So a job never has a token that can write to the owner's repository, not even to its issues.
 
-**The proxy remembers the last commit that each issue's runs pushed.** The script reports it after each push, and the proxy accepts only a report for the run's own issue. When a run starts or pushes, and the branch in the fork is at another commit, the run stops and tells the owner, who may have pushed there on purpose. Assigning the issue again accepts the branch as it is.
+### Pushing through the proxy
 
-GitHub's tokens last [one hour](https://docs.github.com/en/rest/apps/apps#create-an-installation-access-token-for-an-app). The script asks for one each time it pushes, and revokes it right after.
+The script uses the proxy as an ordinary git remote, and sends the run's secret with each request. The proxy replaces the secret with a token of `krelbot-push` for this one fork and passes the request on, much as it does for model calls. So the token never reaches the runner.
+
+**The proxy decides which repository is used.** It is always the fork of the run's own repository, whatever the request says.
+
+**A push starts with a list of the branches that it changes,** each with the old and the new commit. The proxy reads that list and passes the rest through without unpacking it. It refuses the push unless:
+
+- The list has exactly one entry, for `krelbot/issue-N` of this run's issue, and does not delete the branch.
+- The old commit is the one that the proxy remembers for this issue.
+
+Before a large push, git sends an empty request to test the connection. The proxy lets that through.
+
+**The proxy remembers the last commit that each issue's runs pushed.** It notes the new commit before it passes a push on, and keeps the old one until GitHub has answered. An interrupted push then does not look like somebody else's. When a run starts or pushes, and the branch in the fork is at any other commit, the run stops and tells the owner, who may have pushed there on purpose. Assigning the issue again accepts the branch as it is.
+
+**Cloudflare limits the size of a request,** to [100 MB](https://developers.cloudflare.com/workers/platform/limits/) on the smaller plans. If a push is larger, the run hands the issue back and says so.
+
+**If git does not work through a Worker,** the fallback is an endpoint that gives the script a token of `krelbot-push` for the fork, for each push. A job that was taken over could then push to the branches of other issues as well.
 
 ### Limits on model calls
 
@@ -280,11 +306,10 @@ This is accepted, because it takes both a faked review and somebody who reuses t
 | Risk | What limits it |
 | --- | --- |
 | Code in an ordinary container steals credentials | There are none in it |
-| Code takes over the runner, for example through Docker-in-Docker | [Accepted for reviews](design.md#the-accepted-risk). Here it can also push anything to the fork, and write misleading text on its own issue and pull request. It cannot write on other issues, push to the owner's repository, merge, tag or publish packages |
-| Code that took over one run pushes to the branch of another issue | The token covers the whole fork, so this is possible. The push clears the check and dismisses the owner's approval, so nothing merges unnoticed. The next run for that issue [stops, because the branch has moved](#the-proxy) |
+| Code takes over the runner, for example through Docker-in-Docker | [Accepted for reviews](design.md#the-accepted-risk). Here it can also push anything to its own issue's branch, and write misleading text on its own issue and pull request. It cannot write on other issues, push to the owner's repository, merge, tag or publish packages |
 | The agent fakes the review of its pull request | The faked check passes, as it can today. The owner's approval is still needed |
 | An agent's workflow runs before the owner has read it | It has no secrets, no write access and no identity token |
-| The proxy is compromised | It can read code, write on issues and pull requests, pass the check, and push to the forks. As today, it cannot push to the owner's repositories or merge there |
+| The proxy is compromised | It can read code, write on issues and pull requests, pass the check, push to the forks, and create repositories in `krelbot`'s account. As today, it cannot push to the owner's repositories or merge there |
 | The agent runs in circles and uses up the subscription | Five reviews, 1,200 requests and 5 hours. Extra usage stays off, so it cannot cost money |
 | The runner disappears, and the issue stays assigned to `krelbot` | The owner removes `krelbot` and assigns it again. Commits since the last push are lost |
 
@@ -301,12 +326,12 @@ This is accepted, because it takes both a faked review and somebody who reuses t
 
 Each step is its own pull request, except the first.
 
-1. **The identities.** Mostly done: the three apps exist, and the [tests](#what-was-tested) of their permissions and of the merge rules passed. What is left is the checklist in [#20](https://github.com/krelinga/krelbot/issues/20).
+1. **The identities.** Mostly done: the three apps exist, and the [tests](#what-was-tested) of their permissions and of the merge rules passed. What is left is the checklist in [#20](https://github.com/krelinga/krelbot/issues/20), and giving `krelbot-push` the "Repository creation" permission.
 2. **The shared checkout.** Claude Code edits a file on the runner, and the container sees it and can change it too. The existing container cases in `workflow/test.sh` cover this without model calls. **Done:** it works with an ordinary user, with root, with Docker Compose and with Docker-in-Docker. A container that keeps its own copy of the repository, for example in a volume, is refused.
 3. **Reviews:** the new proof, the trigger by assigning, reviews under the name of `krelbot-reviews`, pull requests from `krelbot`'s forks, limits that come with the session, clearing an earlier pass when a review starts, and the new merge rules. The setup script changes each repository's workflow file, rules and instructions for agents. Once every repository uses `v2`, the proxy drops identity tokens, requested reviewers and the old login.
-4. **The proxy, for issues:** issue sessions and the two new endpoints.
+4. **The proxy, for issues:** issue sessions, creating forks, and the two new endpoints. Try git through a Worker and creating a fork first, in the sandbox, because both are new and [not proven](#not-proven-yet).
 5. **The workflow:** the loop, its prompts, and handing back. Try it in the sandbox.
-6. **The setup script and the guide, for issues:** the second workflow file, `CODEOWNERS`, the removed bypass, the settings for private repositories, and how to create the fork. Then turn it on in this repository.
+6. **The setup script and the guide, for issues:** the second workflow file, `CODEOWNERS`, the removed bypass, and for private repositories, their settings and how to create the fork. Then turn it on in this repository.
 
 **Done when:**
 
@@ -320,6 +345,8 @@ Each step is its own pull request, except the first.
 - [ ] The owner's own pull request can merge once the check passes, and not before.
 - [ ] A new review of a commit that has passed clears the pass before it starts. If GitHub refuses that, the review does not start.
 - [ ] No token that the proxy can get is able to push to the owner's repositories, merge, tag or change rulesets.
+- [ ] In a public repository that is set up but has no fork, assigning an issue is enough. In a private one, the issue comes back with a link for creating the fork.
+- [ ] The proxy refuses a push to another branch, to several branches, or that deletes the branch. It does not use a repository of `krelbot`'s that is not a fork of the run's own.
 - [ ] `/v1/gh/work` refuses to act on another issue or pull request.
 - [ ] A run stops if something else has pushed to its issue's branch, and continues after the owner assigns the issue again.
 - [ ] An agent changes a workflow. In its pull request, that workflow gets no secret, no write access and no identity token.
@@ -355,6 +382,9 @@ On December 31, 2026 and January 1, 2027, in [krelbot-sandbox](https://github.co
 
 ## Not proven yet
 
+- Git works through a Worker, within its limits on time and size. This includes a large push, and a fetch from a private fork.
+- `krelbot-push` can create a fork of a public repository with "Repository creation" and its own key. If it needs a login of `krelbot` instead, the proxy has to keep a second one. That login could do no more than the app.
+- Actions is off in a fork that was created this way.
 - The proxy's side of the proof. Only GitHub's answers were tried.
 - krelbot can review a draft, and `krelbot-author` can still mark one as ready now that it only reads code.
 - The review job can check out a commit that is only in the fork.
@@ -371,6 +401,8 @@ On December 31, 2026 and January 1, 2027, in [krelbot-sandbox](https://github.co
 - **Assigning `krelbot` starts reviews,** and they appear under the name of an app.
 - **The owner does not reuse an agent's commits** in a pull request of their own. The risk that is left is accepted.
 - **Jobs can push only to the forks.** This is why there is a third app.
+- **Jobs push through the proxy,** and never hold a token that can push.
+- **The proxy creates the forks of public repositories.** The owner creates those of private ones, because they are rare.
 - **The owner can change limits without a pull request.**
 - **A review by the owner starts a run,** not only an assignment.
 - **This closes #12.** Agents on the owner's computer are left to #26.
@@ -379,5 +411,8 @@ On December 31, 2026 and January 1, 2027, in [krelbot-sandbox](https://github.co
 
 - **`pull_request_target`,** which would provide an identity token. It runs with the repository's full trust next to code from the pull request, which GitHub warns about.
 - **Branches in the owner's repository,** with a label that allows workflow changes, secrets in environments and more rulesets. The fork makes all of that unnecessary.
+- **Branches in the owner's repository, pushed by the proxy.** This needs no forks, no third app and no new proof. But the proxy's key could then push to the owner's repositories, agents could not change workflows, and existing workflows would run an agent's code with their usual access.
+- **Creating private forks with a personal access token of `krelbot`.** A classic one would work, but it could also push to every repository that `krelbot` can write to. A fine-grained one covers only one account's repositories.
+- **Creating forks in the setup script,** with a login of `krelbot` on the owner's computer. It would save one step for each private repository.
 - **Copying the branch from a private fork** into the owner's repository. It worked, but GitHub does not document it, and existing workflows would run an agent's code with their secrets.
 - **Publishing packages through the proxy.** Agents cannot reach packages now.
