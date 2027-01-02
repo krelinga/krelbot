@@ -1,54 +1,83 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./env.ts";
+import type { Fork } from "./fork.ts";
 import type { PullRequest } from "./github.ts";
 import { hex, sha256 } from "./http.ts";
 import { limit } from "./limits.ts";
 import type { Run } from "./proof.ts";
 
-export interface SessionDetails {
+interface TokenDetails {
   // Digest of the session token.
   token: string;
+  expiresAt: number;
+  maxRequests: number;
+}
+
+export interface ReviewDetails extends TokenDetails {
   // The commit under review, and the branch it would merge into.
   commit: string;
   base: string;
-  expiresAt: number;
-  maxRequests: number;
   run: Run;
 }
 
-interface State extends SessionDetails {
+interface State extends Partial<ReviewDetails> {
+  run: Run;
+  // Model calls with the current token.
   requests: number;
-  reviewed: boolean;
+  // For work on an issue: how many tokens it has had, and where it pushes.
+  tokens?: number;
+  fork?: Fork;
+  reviewed?: boolean;
   // The check that says whether this review passed.
   check?: number;
 }
 
 // Makes a session token. Returns what the proxy keeps, and what the job gets.
-export async function newSession(env: Env, run: Run, pull: PullRequest) {
+export async function newToken(run: Run, minutes: number, maxRequests: number) {
   const secret = hex(crypto.getRandomValues(new Uint8Array(32)));
-  const expiresAt = Date.now() + limit(env, "SESSION_MINUTES") * 60_000;
-  const maxRequests = limit(env, "MAX_REQUESTS");
-  const details: SessionDetails = { token: await sha256(secret), commit: pull.head.sha, base: pull.base.ref, expiresAt, maxRequests, run };
-  const reply = { token: `${run.id}-${secret}`, commit: pull.head.sha, base: pull.base.sha, expires_at: new Date(expiresAt).toISOString() };
-  return { details, reply };
+  const expiresAt = Date.now() + minutes * 60_000;
+  const details: TokenDetails = { token: await sha256(secret), expiresAt, maxRequests };
+  return { details, token: `${run.id}-${secret}`, expires_at: new Date(expiresAt).toISOString() };
 }
 
-// One review: what it covers, how many model calls it has made, and whether its
-// result has been posted. There is one of these for each attempt of a workflow run.
+export async function newSession(env: Env, run: Run, pull: PullRequest) {
+  const { details, ...reply } = await newToken(run, limit(env, "SESSION_MINUTES"), limit(env, "MAX_REQUESTS"));
+  return {
+    details: { ...details, commit: pull.head.sha, base: pull.base.ref, run },
+    reply: { ...reply, commit: pull.head.sha, base: pull.base.sha },
+  };
+}
+
+// One review: what it covers, how many model calls it has made, and whether its result
+// has been posted. Or one run for an issue. There is one of these for each attempt of a
+// workflow run.
 export class Session extends DurableObject<Env> {
   // Returns false if this run already has a session.
-  async start(details: SessionDetails): Promise<boolean> {
-    if (await this.state()) return false;
-    await this.save({ ...details, requests: 0, reviewed: false });
-    // A job lasts at most six hours, so nothing can need this after a day.
-    await this.ctx.storage.setAlarm(Date.now() + 24 * 60 * 60 * 1000);
+  async start(details: ReviewDetails): Promise<boolean> {
+    return this.create({ ...details, requests: 0, reviewed: false });
+  }
+
+  // The same for work on an issue, which gets its tokens later.
+  async startWork(run: Run): Promise<boolean> {
+    return this.create({ run, requests: 0, tokens: 0 });
+  }
+
+  // Replaces the token. Returns false if the run has had as many as it may.
+  async renew(details: TokenDetails, fork: Fork, most: number): Promise<boolean> {
+    const state = await this.state();
+    if (state?.tokens === undefined || state.tokens >= most) return false;
+    await this.save({ ...state, ...details, fork, requests: 0, tokens: state.tokens + 1 });
     return true;
+  }
+
+  async fork(): Promise<Fork | undefined> {
+    return (await this.state())?.fork;
   }
 
   // Counts one model call, if it is allowed.
   async spend(token: string): Promise<"ok" | "invalid" | "expired" | "exhausted"> {
     const state = await this.state();
-    if (!state || state.token !== token) return "invalid";
+    if (!state?.token || state.token !== token || !state.expiresAt || !state.maxRequests) return "invalid";
     if (state.expiresAt <= Date.now()) return "expired";
     if (state.requests >= state.maxRequests) return "exhausted";
     await this.save({ ...state, requests: state.requests + 1 });
@@ -57,9 +86,9 @@ export class Session extends DurableObject<Env> {
 
   // Reserves the session's one review. Works after the token expires, so that a
   // review that ran out of time can still be reported.
-  async claimReview(): Promise<Pick<State, "commit" | "base" | "requests" | "check"> | "missing" | "taken"> {
+  async claimReview(): Promise<{ commit: string; base: string; requests: number; check?: number } | "missing" | "taken"> {
     const state = await this.state();
-    if (!state) return "missing";
+    if (!state?.commit || !state.base) return "missing";
     if (state.reviewed) return "taken";
     await this.save({ ...state, reviewed: true });
     return { commit: state.commit, base: state.base, requests: state.requests, check: state.check };
@@ -88,6 +117,14 @@ export class Session extends DurableObject<Env> {
 
   override async alarm(): Promise<void> {
     await this.ctx.storage.deleteAll();
+  }
+
+  private async create(state: State): Promise<boolean> {
+    if (await this.state()) return false;
+    await this.save(state);
+    // A job lasts at most six hours, so nothing can need this after a day.
+    await this.ctx.storage.setAlarm(Date.now() + 24 * 60 * 60 * 1000);
+    return true;
   }
 
   private state = () => this.ctx.storage.get<State>("state");

@@ -96,7 +96,7 @@ Most of the owner's repositories are public. Once one of those is set up, the ow
 
 **Nobody has to keep a fork up to date.** A new branch starts from the default branch of the owner's repository, and the pull request compares it with that one. The fork's own default branch is never used, so it may fall behind.
 
-**The proxy uses a repository only if GitHub says that it is a fork of the right one,** and that `krelbot` owns it. A matching name is not enough.
+**The proxy uses a repository only if GitHub says that it is a fork of the right one,** and that `krelbot` owns it. A matching name is not enough. It looks for the fork under the name of the owner's repository. If a public one has another name, GitHub tells the proxy when it asks for a new fork. A private one has to have the same name.
 
 ## Who holds what
 
@@ -246,13 +246,25 @@ New scripts are in TypeScript. The existing ones stay in Bash until [#16](https:
 
 | Endpoint | What changes |
 | --- | --- |
-| `POST /v1/sessions` | Recognizes runs by [the new proof](#how-a-job-proves-who-it-is), and also starts sessions for `issue.yml`, where it [creates a missing fork](#creating-the-fork). For a review, [clears an earlier pass](#merging) first |
+| `POST /v1/sessions` | Recognizes runs by [the new proof](#how-a-job-proves-who-it-is). For a review, [clears an earlier pass](#merging) first. Also [starts sessions for `issue.yml`](#starting-work-on-an-issue) |
 | `POST /anthropic/v1/messages` | Nothing |
 | `POST /v1/gh/reviews` | Takes the run's secret. Posts as `krelbot-reviews`, completes the check as cancelled if there is no verdict, and removes `krelbot` from the pull request |
 | `/v1/git/` | **New.** A git remote for the run's fork. [Passes on](#pushing-through-the-proxy) fetches, and pushes to the issue's branch |
 | `POST /v1/gh/work` | **New.** Does one of a few things in the owner's repository: update the progress comment, open the pull request or change its text, reply to a review comment, ask for a review, hand the issue back |
 
 **The last two work only for a run with an issue session,** until it hands the issue back. `/v1/gh/work` acts only on the issue of that run and its pull request. So a job never has a token that can write to the owner's repository, not even to its issues.
+
+### Starting work on an issue
+
+The script sends `{"issue": 12}` to `/v1/sessions`, or `{"pull": 7}` if the owner's review started the run. It sends the same again before each round, and the proxy [creates a missing fork](#creating-the-fork) and checks the branch each time. The answer is one of these:
+
+| Answer | Meaning |
+| --- | --- |
+| `token`, `expires_at`, `issue`, `pull`, `fork`, `branch` and `commit` | A session token for one round. `commit` is missing if there is no branch yet |
+| `pending`, with status 202 | GitHub is still creating the fork. The script asks again |
+| `problem`, and sometimes `link` | Something that the owner has to solve. The script hands the issue back with it. The run has a session, so it can do that |
+
+**A new run takes over its issue.** A run before it gets no more tokens and cannot push, even if it is still going.
 
 ### Pushing through the proxy
 
@@ -356,7 +368,7 @@ Each step is its own pull request, except the first and the third.
 1. **The identities.** Mostly done: the three apps exist, and the [tests](#what-was-tested) of their permissions and of the merge rules passed. What is left is the checklist in [#20](https://github.com/krelinga/krelbot/issues/20).
 2. **The shared checkout.** Claude Code edits a file on the runner, and the container sees it and can change it too. The existing container cases in `workflow/test.sh` cover this without model calls. **Done:** it works with an ordinary user, with root, with Docker Compose and with Docker-in-Docker. A container that keeps its own copy of the repository, for example in a volume, is refused.
 3. **Reviews:** the new proof, the trigger by assigning, reviews under the name of `krelbot-reviews`, pull requests from `krelbot`'s forks, limits that come with the session, clearing an earlier pass when a review starts, and the new merge rules. The setup script changes each repository's workflow file, rules and instructions for agents. Once every repository uses `v2`, the proxy drops identity tokens, requested reviewers and the old login. This takes several pull requests. First, the proxy accepts the new proof next to identity tokens: **done**, see [the design](design.md#recognizing-a-run). Then the proxy and `review.yml` do the rest of it for `v2`: **done**. The setup script changes each repository: **done**. Last, the proxy drops the old way: **done**.
-4. **The proxy, for issues:** issue sessions, creating forks and turning Actions off in them, and the two new endpoints. Trials of git through a Worker and of creating a fork: [**done**](#what-was-tested).
+4. **The proxy, for issues:** issue sessions, creating forks and turning Actions off in them, and the two new endpoints. Trials of git through a Worker and of creating a fork: [**done**](#what-was-tested). This takes two pull requests. Sessions, forks and git: **built**, but not deployed. `/v1/gh/work` is next.
 5. **The workflow:** the loop, its prompts, and handing back. Try it in the sandbox.
 6. **The setup script and the guide, for issues:** the second workflow file, `CODEOWNERS`, the removed bypass, and for private repositories, their settings and how to create the fork. Then turn it on in this repository.
 

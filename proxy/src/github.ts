@@ -1,6 +1,6 @@
 import { HttpError } from "./http.ts";
 
-export async function github(token: string, method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<Response> {
+export async function github(token: string, method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<Response> {
   return fetch(`https://api.github.com${path}`, {
     method,
     headers: {
@@ -17,7 +17,7 @@ export async function github(token: string, method: "GET" | "POST" | "PATCH" | "
 export interface PullRequest {
   state: string;
   user: { login: string } | null;
-  head: { sha: string; repo: { id: number; owner: { login: string } } | null };
+  head: { ref: string; sha: string; repo: { id: number; owner: { login: string } } | null };
   base: { ref: string; sha: string; repo: { id: number; default_branch: string } };
   assignees: { login: string }[];
 }

@@ -6,7 +6,7 @@ import { convertV4MiniflareOptions, Miniflare, Response } from "miniflare";
 import { createHash, generateKeyPairSync, verify } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
-import { text } from "node:stream/consumers";
+import { buffer } from "node:stream/consumers";
 import type { TestContext } from "node:test";
 
 const { outputFiles } = await build({
@@ -18,9 +18,11 @@ const { outputFiles } = await build({
 });
 
 const reviewsKey = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const pushKey = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const now = () => Math.floor(Date.now() / 1000);
 
 export const WORKFLOW = "krelinga/krelbot/.github/workflows/review.yml@refs/tags/v2";
+export const ISSUE_WORKFLOW = WORKFLOW.replace("review", "issue");
 
 // What a job sends to prove which run it is.
 export const SECRET = "5ec4e7".padEnd(64, "0");
@@ -41,18 +43,20 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
     pull: {
       state: "open",
       user: { login: "krelinga" },
-      head: { sha: "c0ffee", repo: { id: 42, owner: { login: "krelinga" } } as { id: number; owner?: { login: string } } | null },
+      head: { ref: "a-branch", sha: "c0ffee", repo: { id: 42, owner: { login: "krelinga" } } as { id: number; owner?: { login: string } } | null },
       base: { ref: "main", sha: "ba5e", repo: { id: 42, default_branch: "main" } },
       assignees: [{ login: "someone" }, { login: "krelbot" }],
     },
     // What GitHub tells a job about itself. Tests replace parts of it.
     job: {
       viewer: "github-actions[bot]",
-      repositories: [{ id: 42, full_name: "krelinga/example", owner: { id: 301524 } }],
+      repositories: [{ id: 42, full_name: "krelinga/example", private: false, owner: { id: 301524 } }],
       run: {
         status: "in_progress",
         event: "pull_request",
         run_attempt: 1,
+        actor: { id: 301524 } as { id: number } | null,
+        triggering_actor: { id: 301524 } as { id: number } | null,
         head_sha: "c0ffee",
         head_repository: { id: 42 } as { id: number } | null,
         referenced_workflows: [{ path: WORKFLOW.replace("refs/tags/", ""), ref: "refs/tags/v2" }] as object[] | undefined,
@@ -63,6 +67,14 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
       // The path that fails, and how.
       failure: undefined as [string, number] | undefined,
     },
+    issue: { state: "open", assignees: [{ login: "krelbot" }] } as Record<string, unknown>,
+    // krelbot's repositories by name, and whether Actions is on. Tests can answer
+    // requests to create a fork, and git.
+    forks: {} as Record<string, Record<string, unknown> & { actions: boolean }>,
+    branch: async (_fork: string, _branch: string): Promise<string | undefined> => undefined,
+    onFork: () => Response.json({}, { status: 500 }),
+    actionsStatus: 204,
+    git: async (_call: Call, _body: Buffer) => new Response("", { status: 404 }),
     calls: [] as Call[],
     reviewStatuses: [] as number[],
     // Replies to the next checks. 0 drops the connection.
@@ -95,15 +107,16 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
 
   // Drops the connection if reply() throws.
   async function outside(request: IncomingMessage, response: ServerResponse) {
+    const raw = await buffer(request);
     const call: Call = {
       method: request.method!,
       url: `https://${request.headers.host}${request.url}`,
       headers: new Headers(request.headers as Record<string, string>),
-      body: await text(request),
+      body: raw.toString(),
     };
     world.calls.push(call);
     try {
-      const { status, headers, body } = await reply(call);
+      const { status, headers, body } = call.url.startsWith("https://github.com/") ? await world.git(call, raw) : await reply(call);
       response.writeHead(status, Object.fromEntries(headers));
       if (body) Readable.fromWeb(body as never).on("error", () => response.destroy()).pipe(response);
       else response.end();
@@ -119,6 +132,7 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
       case "https://api.github.com":
         if (call.headers.get("authorization") === "Bearer job-token") return answerJob(call, url);
         if (/^Bearer ey/.test(call.headers.get("authorization") ?? "")) return answerApp(call, url);
+        if (/^Bearer push-/.test(call.headers.get("authorization") ?? "")) return answerPush(call, url);
         if (call.headers.get("authorization") !== "Bearer app-token") return new Response("{}", { status: 401 });
         if (call.method === "DELETE" && url.pathname === "/repos/krelinga/example/issues/7/assignees") {
           world.unassigned.push(...JSON.parse(call.body).assignees);
@@ -152,8 +166,13 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
   function answerApp({ method, headers, body }: Call, { pathname }: URL): Response {
     const [header, payload, signature] = headers.get("authorization")!.slice(7).split(".");
     const { iss, iat, exp } = JSON.parse(Buffer.from(payload, "base64url").toString());
-    const valid = verify("sha256", Buffer.from(`${header}.${payload}`), reviewsKey.publicKey, Buffer.from(signature, "base64url"));
-    if (!valid || iss !== "client-id" || iat > now() || exp <= now() || exp > now() + 600) return Response.json({}, { status: 401 });
+    const valid = verify("sha256", Buffer.from(`${header}.${payload}`), (iss === "push-id" ? pushKey : reviewsKey).publicKey, Buffer.from(signature, "base64url"));
+    if (!valid || !["client-id", "push-id"].includes(iss) || iat > now() || exp <= now() || exp > now() + 600) return Response.json({}, { status: 401 });
+    if (iss === "push-id") {
+      if (method === "GET" && pathname === "/users/krelbot/installation") return Response.json({ id: 10 });
+      if (method !== "POST" || pathname !== "/app/installations/10/access_tokens") return Response.json({}, { status: 404 });
+      return Response.json({ token: `push-${Buffer.from(body).toString("base64url")}` }, { status: 201 });
+    }
     if (method === "GET" && pathname === "/repos/krelinga/example/installation") return Response.json({ id: 9 });
     if (method !== "POST" || pathname !== "/app/installations/9/access_tokens") return Response.json({}, { status: 404 });
     const wanted = { repository_ids: [42], permissions: { checks: "write", pull_requests: "write" } };
@@ -161,14 +180,40 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
     return Response.json({ token: "app-token" }, { status: 201 });
   }
 
+  // The tokens of krelbot-push say what they are for.
+  async function answerPush({ method, headers, body }: Call, { pathname }: URL): Promise<Response> {
+    const { permissions, repository_ids } = JSON.parse(Buffer.from(headers.get("authorization")!.slice(12), "base64url").toString());
+    if (method === "POST" && pathname === "/repos/krelinga/example/forks") {
+      const enough = ["administration", "contents", "workflows"].every((name) => permissions[name] === "write");
+      return enough && !repository_ids && body === '{"default_branch_only":true}' ? world.onFork() : Response.json({}, { status: 403 });
+    }
+    const [, name, rest = ""] = /^\/repos\/(krelbot\/[^/]+)(?:\/(.*))?$/.exec(pathname) ?? [];
+    const fork = world.forks[name];
+    if (!fork || (repository_ids && !repository_ids.includes(fork.id))) return Response.json({}, { status: 404 });
+    if (method === "GET" && !rest) return Response.json({ full_name: name, owner: { login: "krelbot" }, default_branch: "main", ...fork });
+    if (rest === "actions/permissions") {
+      if (permissions.administration !== "write") return Response.json({}, { status: 403 });
+      if (method === "GET") return Response.json({ enabled: fork.actions });
+      if (method === "PUT" && world.actionsStatus === 204) fork.actions = JSON.parse(body).enabled;
+      return new Response(null, { status: world.actionsStatus });
+    }
+    const [, branch] = /^git\/ref\/heads\/(.+)$/.exec(rest) ?? [];
+    const sha = method === "GET" && branch && permissions.contents ? await world.branch(name, branch) : undefined;
+    return sha ? Response.json({ object: { sha } }) : Response.json({}, { status: 404 });
+  }
+
   function answerJob({ method, body }: Call, { pathname, searchParams }: URL): Response {
     const { viewer, repositories, run, jobs, artifacts, failure } = world.job;
     if (failure && pathname.endsWith(failure[0])) return Response.json({}, { status: failure[1] });
-    switch (`${method} ${pathname}`) {
+    switch (`${method} ${pathname.replace("/runs/2000", "/runs/1000").replace("/attempts/2/", "/attempts/1/")}`) {
       case "POST /graphql":
         return Response.json(body.includes("viewer") ? { data: { viewer: { login: viewer } } } : {});
       case "GET /installation/repositories":
         return Response.json({ total_count: repositories.length, repositories });
+      case "GET /repos/krelinga/example/issues/12":
+        return Response.json(world.issue);
+      case "GET /repos/krelinga/example/pulls/7":
+        return Response.json(world.pull);
       case "GET /repos/krelinga/example/actions/runs/1000":
         return Response.json(run);
       case "GET /repos/krelinga/example/actions/runs/1000/attempts/1/jobs":
@@ -192,11 +237,15 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
         OWNER_ID: "301524",
         REVIEWER: "krelbot",
         WORKFLOWS: [WORKFLOW],
+        ISSUE_WORKFLOWS: [ISSUE_WORKFLOW],
+        PUSH_CLIENT_ID: "push-id",
+        PUSH_KEY: pushKey.privateKey.export({ type: "pkcs8", format: "pem" }),
         REVIEWS_KEY: reviewsKey.privateKey.export({ type: "pkcs8", format: "pem" }),
         ...changes,
       },
       durableObjects: {
         SESSIONS: { className: "Session", useSQLite: true },
+        ISSUES: { className: "Issue", useSQLite: true },
       },
       outboundService: { node: outside } as never,
     });
