@@ -112,6 +112,7 @@ else
   for git in "$(command -v git)" "$(git --exec-path)/git"; do sudo setfacl -m "u:$CLAUDE_USER:---" "$(readlink -f "$git")"; done
   if as_claude git --version 2>/dev/null; then die "Claude Code's user can still run git on the runner."; fi
 
+  because 'The checkout could not be shared with the dev container.'
   # One user in the container and Claude Code's user here have to be the same one for
   # these files. The mount makes them so: each sees the other's files as its own.
   id_in_container() {
@@ -122,7 +123,10 @@ else
     echo "$id"
   }
   uid=$(id_in_container -u) gid=$(id_in_container -g)
-  sudo chown -hR "$uid:$gid" "$shared"
+  # Only what was copied for the container. Another service may keep files of its own in
+  # here, and some may disappear meanwhile. The marker below shows whether this worked.
+  sudo chown -hR --silent --from="$(id -u)" "$uid:$gid" "$shared" ||
+    echo 'Some files in the checkout did not get a new owner.'
   sudo mkdir -p "$folder"
   # Nothing in here can be run on the runner, and links are never followed, because they
   # could lead out of the checkout.

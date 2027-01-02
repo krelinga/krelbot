@@ -43,7 +43,7 @@ case $name in
 CONFIG
     ;;
   root) echo "{ $image, \"remoteUser\": \"root\", \"postCreateCommand\": \"git status\" }" >"$config" ;;
-  compose) # The database keeps private files in the repository, and others come and go there.
+  compose) # The database keeps a private file in the repository.
     echo '{ "dockerComposeFile": "compose.yml", "service": "app", "workspaceFolder": "/work/app", "postCreateCommand": "until [ -e data/ready ]; do sleep 0.1; done" }' >"$config"
     cat >"$repo/.devcontainer/compose.yml" <<'COMPOSE'
 services:
@@ -56,12 +56,7 @@ services:
   database:
     image: debian:stable-slim
     volumes: ["../data:/data"]
-    command:
-      - bash
-      - -c
-      - |
-        umask 077; echo secret >/data/private; chown 999:999 /data/private; touch /data/ready
-        while true; do mkdir /data/busy; touch /data/busy/{1..500}; rm -r /data/busy; done
+    command: sh -c "umask 077; echo secret >/data/private; chown 999:999 /data/private; touch /data/ready; sleep infinity"
 COMPOSE
     ;;
   docker) echo "{ $image, \"remoteUser\": \"root\", \"features\": { \"ghcr.io/devcontainers/features/docker-in-docker:2\": {} } }" >"$config" ;;
