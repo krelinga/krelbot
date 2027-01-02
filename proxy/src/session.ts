@@ -98,12 +98,25 @@ export class Session extends DurableObject<Env> {
     await this.save({ ...state, work, ...(work.end === "done" && { token: undefined, fork: undefined }) });
   }
 
+  // Reserves the closing comment. Returns false if it was sent before.
+  async claimEnd(): Promise<boolean> {
+    const state = await this.state();
+    if (!state?.work || state.work.end) return false;
+    await this.save({ ...state, work: { ...state.work, end: "commented" } });
+    return true;
+  }
+
   // Counts one review of the run's pull request, if it is allowed.
   async countReview(most: number): Promise<boolean> {
     const state = await this.state();
     if (!state?.work || state.work.reviews >= most) return false;
     await this.save({ ...state, work: { ...state.work, reviews: state.work.reviews + 1 } });
     return true;
+  }
+
+  async uncountReview(): Promise<void> {
+    const state = await this.state();
+    if (state?.work) await this.save({ ...state, work: { ...state.work, reviews: state.work.reviews - 1 } });
   }
 
   // Counts one model call, if it is allowed.

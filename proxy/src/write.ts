@@ -99,12 +99,16 @@ async function replyToComment(context: Context): Promise<object> {
 async function requestReview(context: Context): Promise<object> {
   const { env, run, repository, token } = context;
   const { number } = await requirePull(context);
-  if (!(await session(env, run).countReview(limit(env, "ISSUE_REVIEWS")))) throw refuse("this run has used all of its reviews");
   const path = `${repository}/issues/${number}/assignees`;
   const assignees = [env.REVIEWER];
   // Assigning does nothing while krelbot is still assigned from before.
   await send("could not unassign krelbot", token, "DELETE", path, { assignees });
-  await send("could not assign krelbot", token, "POST", path, { assignees });
+  if (!(await session(env, run).countReview(limit(env, "ISSUE_REVIEWS")))) throw refuse("this run has used all of its reviews");
+  const response = await github(token, "POST", path, { assignees });
+  if (!response.ok) {
+    await session(env, run).uncountReview();
+    throw await failure("could not assign krelbot", response);
+  }
   return { pull: number };
 }
 
@@ -112,15 +116,14 @@ async function requestReview(context: Context): Promise<object> {
 // whether the pull request is ready for the owner. If a part fails, the job can ask
 // again, and only what is missing is done.
 async function handBack(context: Context): Promise<object> {
-  const { env, run, work, repository, token, input } = context;
+  const { env, run, repository, token, input } = context;
   const body = text(input.text);
   if (input.ready !== undefined && typeof input.ready !== "boolean") throw invalid("ready is not true or false");
   if (input.ready) await markReady(env, await requirePull(context));
 
-  if (!work.end) {
-    // Noted before it is sent. Without a reply from GitHub, it may have been posted, and
-    // it is not sent twice.
-    await session(env, run).recordWork({ end: "commented" });
+  // Noted before it is sent. Without a reply from GitHub, it may have been posted, and it
+  // is not sent twice.
+  if (await session(env, run).claimEnd()) {
     const response = await github(token, "POST", `${repository}/issues/${run.issue}/comments`, { body });
     if (!response.ok) {
       if (response.status < 500) await session(env, run).recordWork({ end: undefined });

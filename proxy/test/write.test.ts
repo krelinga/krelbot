@@ -182,6 +182,13 @@ test("limits how many reviews a run may ask for", async (t) => {
   const { hub, pull, start, work } = await open(t, { ISSUE_REVIEWS: 2 });
   hub.pulls = [pull];
   await ok(start());
+  // These start no review, so they do not count.
+  for (const part of ["DELETE /repos/krelinga/example/issues/7", "POST /repos/krelinga/example/issues/7"]) {
+    for (const _ of [1, 2]) {
+      hub.failures.push([part, 502]);
+      assert.equal((await work("review")).status, 502);
+    }
+  }
   await ok(work("review"));
   await ok(work("review"));
   const third = await work("review");
@@ -209,6 +216,14 @@ test("hands the issue back in full, even if GitHub fails on the way", async (t) 
     assert.deepEqual(hub.assigned["12"], ["krelinga"], name);
     assert.equal(hub.pulls[0].draft, false, name);
   }
+});
+
+test("posts the closing comment once, even for two requests at the same time", async (t) => {
+  const { hub, start, work } = await open(t);
+  await ok(start());
+  await Promise.all([1, 2].map(() => work("finish", { text: "Done" })));
+  assert.deepEqual(Object.values(hub.comments), ["Done"]);
+  assert.deepEqual(hub.assigned["12"], ["krelinga"]);
 });
 
 test("says what GitHub did not like, and replaces a deleted progress comment", async (t) => {
