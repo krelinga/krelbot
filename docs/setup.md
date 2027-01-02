@@ -25,15 +25,6 @@ This is for the owner. It takes a few minutes, and two of the steps are by hand.
 
 To see later whether anything has changed, run it with `--check`. Without that, it offers to repair what it finds.
 
-## Switching a repository from `v1`
-
-Repositories that were set up before January 2027 start a review by requesting `krelbot`, and require its approval. Now [it is assigned](design.md#reviews-by-assignment), and only its check counts:
-
-1. **Run the script.** It opens a pull request with the new workflow file and instructions.
-2. **Assign `krelbot` to that pull request,** and wait for the approval.
-3. **Run the script again, before you merge.** The ruleset still requires an approval, which the app cannot give. The script offers to drop that, and keeps the check.
-4. **Merge.** Other open pull requests get the new workflow too, unless they have conflicts.
-
 ## Working with agents
 
 The section that the script adds to `CLAUDE.md` tells agents how to assign krelbot, what its answers mean, and when to stop and ask you. After five rounds without an approval, they ask you. Change that number in the repository if you want another.
@@ -71,8 +62,6 @@ The section that the script adds to `CLAUDE.md` tells agents how to assign krelb
 3. Assign `krelbot` to an example in [krelbot-demo](https://github.com/krelinga/krelbot-demo/pulls), to see that it works.
 
 Once a newer release works, move the tag back to `main`.
-
-**Repositories that still use `v1`** need the same fix there. Start another branch from `v1` for it, and never move `v1` to `main`, which needs another workflow file in each repository.
 
 ## Removing krelbot
 

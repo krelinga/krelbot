@@ -81,7 +81,5 @@ export const RULESETS: Ruleset[] = [
   },
 ];
 
-// Only the instructions from before krelbot was assigned have this.
-export const OLD_INSTRUCTIONS = "requested_reviewers";
 export const INSTRUCTIONS_MARK = "<!-- krelbot instructions -->";
 export const INSTRUCTIONS = readFileSync(new URL("instructions.md", import.meta.url), "utf8");

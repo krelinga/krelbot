@@ -1,14 +1,14 @@
-// The proof that a job gives when it has no identity token.
+// The proof that a job gives of which run it is.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createWorld, identity, proof, WORKFLOW } from "./world.ts";
+import { createWorld, proof, WORKFLOW } from "./world.ts";
 
 const message = async (response: { json(): Promise<unknown> }) =>
   ((await response.json()) as { error: { message: string } }).error.message;
 const clean = { checked: "Everything", findings: [] };
 
-test("a job without an identity token can start a session and post its review", async (t) => {
+test("a job can start a session and post its review", async (t) => {
   const world = await createWorld(t);
   const response = await world.send("/v1/sessions", proof(), { pull: 7 });
   assert.equal(response.status, 200);
@@ -16,7 +16,6 @@ test("a job without an identity token can start a session and post its review", 
   assert.match(session.token, /^42-1000-1-[0-9a-f]{64}$/);
   assert.equal(session.commit, "c0ffee");
   assert.equal((await world.post("/anthropic/v1/messages", session.token)).status, 200);
-  assert.equal(world.to("token.actions").length, 0);
 
   const review = await world.send("/v1/gh/reviews", proof(), clean);
   assert.deepEqual(await review.json(), { event: "APPROVE" });
@@ -46,9 +45,9 @@ test("refuses a run that is not what it says", async (t) => {
     ["another event", run({ event: "pull_request_target" }), /event/],
     ["no reusable workflow", run({ referenced_workflows: [] }), /workflow/],
     ["a record without workflows", run({ referenced_workflows: undefined }), /workflow/],
-    ["a workflow in the reviewed repository", calls("krelinga/example/.github/workflows/review.yml@v1", "refs/tags/v1"), /workflow/],
-    ["an unapproved tag", calls(`${review}@v0`, "refs/tags/v0"), /workflow/],
-    ["a branch named like the tag", calls(`${review}@v1`, "refs/heads/v1"), /workflow/],
+    ["a workflow in the reviewed repository", calls("krelinga/example/.github/workflows/review.yml@v2", "refs/tags/v2"), /workflow/],
+    ["an unapproved tag", calls(`${review}@v1`, "refs/tags/v1"), /workflow/],
+    ["a branch named like the tag", calls(`${review}@v2`, "refs/heads/v2"), /workflow/],
     ["a workflow called by its commit", calls(`${review}@f5b84f5`), /workflow/],
     ["a self-hosted runner", { jobs: [{ ...hosted, runner_group_name: "Default" }] }, /self-hosted/],
     ["a self-hosted runner in another job", { jobs: [hosted, { ...hosted, runner_group_name: "Default" }] }, /self-hosted/],
@@ -84,7 +83,7 @@ test("refuses requests without a usable proof, and spends none of krelbot's own 
   ] as const) {
     assert.equal((await world.send("/v1/sessions", headers, body)).status, status, name);
   }
-  assert.equal(world.refreshes, 0, "krelbot's own login was used");
+  assert.ok(!world.to("installation").some(({ headers }) => headers.get("authorization") !== "Bearer job-token" && headers.get("authorization") !== "Bearer nonsense"), "the app signed in");
 });
 
 test("a run gets one session, however it writes its ID", async (t) => {
@@ -119,14 +118,6 @@ test("a run's secret works only for its own session, and until the run ends", as
   // A push during the review makes it outdated, but the job can still report it.
   world.pull = { ...world.pull, head: { ...world.pull.head, sha: "newer" } };
   assert.equal((await post()).status, 200);
-});
-
-test("a secret does not open a session that an identity token started", async (t) => {
-  const world = await createWorld(t);
-  await world.start();
-  assert.equal((await world.send("/v1/gh/reviews", proof(), clean)).status, 401);
-  assert.equal((await world.send("/v1/sessions", proof(), { pull: 7 })).status, 409);
-  assert.equal((await world.post("/v1/gh/reviews", identity(), clean)).status, 200);
 });
 
 test("says so when GitHub fails, and the job can try again", async (t) => {

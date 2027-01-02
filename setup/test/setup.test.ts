@@ -261,50 +261,6 @@ test("keeps the CODEOWNERS file that is in use, and adds what is missing", (t) =
   }
 });
 
-test("switches a repository from requested to assigned reviews, without a moment when nothing can merge", async (t) => {
-  const github = await finishedWorld(t);
-  const old = WORKFLOW.replace("[assigned]", "[review_requested]").replace("@v2", "@v1");
-  const instructions = INSTRUCTIONS.replaceAll("/assignees", "/requested_reviewers").replace("reviewed five times", "reviewed three times");
-  github.commit({ ".github/workflows/krelbot.yml": old, "CLAUDE.md": `# Notes\n\n${instructions}\n## More\n\nText.\n` });
-  const count = () => (github.rulesets[0].rules[0].parameters as any).required_approving_review_count;
-  (github.rulesets[0].rules[0].parameters as any).required_approving_review_count = 1;
-  // Only krelbot the user has approved so far, which the script does not ask for.
-  github.approvals = 0;
-
-  const first = await github.run();
-  assert.deepEqual(first.changes, ["POST /pulls"]);
-  assert.match(first.output, /Assign krelbot to https.*run this script again before you merge it/);
-  assert.equal(count(), 1);
-  const branch = github.pulls[0].head.ref;
-  assert.equal(github.read(".github/workflows/krelbot.yml", branch), WORKFLOW.trim());
-  assert.equal(github.read("CLAUDE.md", branch), `# Notes\n\n${INSTRUCTIONS.replace("reviewed five times", "reviewed three times")}\n## More\n\nText.`);
-
-  // The app approved it, so the rule can change before the merge.
-  github.approvals = 1;
-  const second = await github.run();
-  assert.deepEqual(second.changes, ["PUT /rulesets/1"]);
-  assert.equal(count(), 0);
-  assert.match(second.output, /Merge https:\/\/github\.test\/pull\/1, once krelbot has approved it/);
-  github.merge();
-  const third = await github.run();
-  assert.deepEqual([third.finished, third.changes], [true, []]);
-});
-
-test("replaces old instructions only where the script put them", (t) => {
-  const old = INSTRUCTIONS.replaceAll("/assignees", "/requested_reviewers");
-  const change = (text: string) => look(t, { ...CONTAINER, "CLAUDE.md": text });
-  assert.equal(change(old).changed["CLAUDE.md"], INSTRUCTIONS);
-  for (const [name, text] of [
-    ["another heading", old.replace("## Getting a pull request reviewed", "## Reviews")],
-    ["two copies", `${old}\n${old}`],
-    ["old instructions elsewhere", `Use requested_reviewers.\n\n${old}`],
-  ]) {
-    const { changed, byHand } = change(text);
-    assert.equal(changed["CLAUDE.md"], undefined, name);
-    assert.match(byHand[0], /no longer starts one/, name);
-  }
-});
-
 test("adds the instructions for agents only where nothing contradicts them", (t) => {
   const change = (text: string) => look(t, { ...CONTAINER, "CLAUDE.md": text });
   assert.equal(change("# Notes\n").changed["CLAUDE.md"], `# Notes\n\n${INSTRUCTIONS}`);

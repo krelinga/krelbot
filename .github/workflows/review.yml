@@ -1,6 +1,6 @@
 # Reviews a pull request as krelbot. Other repositories call this when krelbot is
-# assigned to one; see "Reviews by assignment" in docs/design.md. The plan and reasons are in
-# docs/milestone-4.md.
+# assigned to one; see "Trigger" in docs/design.md. The reasons are in docs/milestone-4.md
+# and docs/milestone-6.md.
 #
 # The dev container can take over this runner, if the pull request's config lets it. So
 # there must be nothing here to protect: no secrets, and no permission to change

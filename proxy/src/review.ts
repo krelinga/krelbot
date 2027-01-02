@@ -29,8 +29,6 @@ export interface Target {
   // It targets the default branch. Others get no approval.
   approvable: boolean;
   defaultBranch: string;
-  // How to get another review: by assigning krelbot, or by requesting a review.
-  byAssigning: boolean;
 }
 
 const MAX_FINDINGS = 100;
@@ -67,10 +65,9 @@ export const isObject = (value: unknown): value is Record<string, unknown> =>
 
 // Returns the review to post, and one to try if GitHub does not accept its comments.
 // One comment on a line outside the diff makes GitHub reject the whole review.
-export function writeReview(submission: Submission, commit: string, { outdated, approvable, defaultBranch, byAssigning }: Target): Review[] {
-  const again = `${byAssigning ? "Assign" : "Request"} \`krelbot\` again`;
+export function writeReview(submission: Submission, commit: string, { outdated, approvable, defaultBranch }: Target): Review[] {
   if ("failed" in submission) {
-    const body = `Krelbot could not finish this review: ${submission.failed}\n\nThis is not a verdict. ${again} to retry.`;
+    const body = `Krelbot could not finish this review: ${submission.failed}\n\nThis is not a verdict. Assign \`krelbot\` again to retry.`;
     return [{ event: "COMMENT", body: shorten(body) }];
   }
   const { checked } = submission;
@@ -79,10 +76,10 @@ export function writeReview(submission: Submission, commit: string, { outdated, 
   const blocking = findings.filter((finding) => finding.blocking).length;
   const event = outdated ? "COMMENT" : blocking ? "REQUEST_CHANGES" : approvable ? "APPROVE" : "COMMENT";
   const summary = [
-    outdated && `**This is not a verdict.** The pull request changed during the review, which covers only ${commit}. ${again} to review the current version.`,
+    outdated && `**This is not a verdict.** The pull request changed during the review, which covers only ${commit}. Assign \`krelbot\` again to review the current version.`,
     blocking ? `Found ${blocking} blocking ${blocking === 1 ? "problem" : "problems"}.` : "Found no blocking problems.",
     !outdated && !blocking && !approvable &&
-      `**This is not an approval.** Krelbot approves only pull requests that target \`${defaultBranch}\`. Once this one does, ${again.toLowerCase()}.${byAssigning ? "" : " An earlier request for changes from krelbot stays until krelbot approves."}`,
+      `**This is not an approval.** Krelbot approves only pull requests that target \`${defaultBranch}\`. Once this one does, assign \`krelbot\` again.`,
     `**Checked:** ${shorten(checked, MAX_TEXT)}`,
   ];
 
@@ -102,33 +99,12 @@ export function writeReview(submission: Submission, commit: string, { outdated, 
   return comments.length || outdated ? [review, fallback] : [review];
 }
 
-// Replaces an approval that no longer covers the pull request. Only a request for
-// changes does that; a comment would leave the approval standing.
-export const withdrawal = (commit: string): Review => ({
-  event: "REQUEST_CHANGES",
-  body: `Krelbot approved ${commit}, but the pull request changed at the same moment, or its state could not be confirmed. This withdraws the approval. Request \`krelbot\` again to review the current version.`,
-});
-
-// A check belongs to one commit, so a repository that requires this one cannot merge
-// a commit that krelbot has not passed.
-//
-// The newest check with this name counts. GitHub credits checks to the app, which it
-// does not do for commit statuses.
-export const writeCheck = (state: "pending" | "success" | "failure", url: string) => {
-  const title = { pending: "Posting the review. If this stays, request krelbot again", success: "Found no blocking problems", failure: "Not approved; see the review" }[state];
-  return {
-    name: "krelbot/review",
-    details_url: url,
-    output: { title, summary: `See [the pull request](${url}).` },
-    ...(state === "pending" ? { status: "in_progress" } : { status: "completed", conclusion: state }),
-  };
-};
-
 export type CheckState = "in_progress" | "success" | "failure" | "cancelled";
 
-// The same check for a review that was started by assigning krelbot. It is there from
-// the start. "cancelled" does not count as a pass, while "neutral" would.
-export const writeAssignedCheck = (state: CheckState, url: string) => ({
+// A check belongs to one commit, so a repository that requires this one cannot merge a
+// commit that krelbot has not passed. The newest with this name counts. "cancelled" does
+// not count as a pass, while "neutral" would.
+export const writeCheck = (state: CheckState, url: string) => ({
   name: "krelbot/review",
   details_url: url,
   output: {

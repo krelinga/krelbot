@@ -4,7 +4,7 @@
 import type { Env } from "./env.ts";
 import { github } from "./github.ts";
 import { base64url, HttpError } from "./http.ts";
-import type { Run } from "./run.ts";
+import type { Run } from "./proof.ts";
 
 const ALGORITHM = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
 

@@ -3,7 +3,7 @@ import type { Env } from "./env.ts";
 import type { PullRequest } from "./github.ts";
 import { hex, sha256 } from "./http.ts";
 import { limit } from "./limits.ts";
-import type { Run } from "./run.ts";
+import type { Run } from "./proof.ts";
 
 export interface SessionDetails {
   // Digest of the session token.
@@ -19,7 +19,7 @@ export interface SessionDetails {
 interface State extends SessionDetails {
   requests: number;
   reviewed: boolean;
-  // The check that says whether this review passed, if it was there from the start.
+  // The check that says whether this review passed.
   check?: number;
 }
 
