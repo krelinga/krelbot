@@ -11,22 +11,27 @@
 // limits with GitHub, not krelbot's.
 
 import type { Env } from "./env.ts";
-import { github } from "./github.ts";
+import { github, type PullRequest } from "./github.ts";
 import { bearer, HttpError, refuse, sha256 } from "./http.ts";
+import { isObject } from "./review.ts";
 
 export interface Run {
   // Unique to one attempt of one run.
   id: string;
   repository: string;
   repositoryId: number;
-  pull: number;
+  private: boolean;
+  // A review has only a pull request. Work on an issue has one if the owner's review of
+  // it started the run.
+  pull?: number;
+  issue?: number;
   // What the run was started for.
   head: { commit: string; repositoryId?: number };
   // Digest of its secret.
   secret: string;
 }
 
-interface Claim {
+export interface Claim {
   id: string;
   repositoryId: number;
   runId: string;
@@ -40,6 +45,8 @@ interface RunRecord {
   status: string;
   event: string;
   run_attempt: number;
+  actor: { id: number } | null;
+  triggering_actor: { id: number } | null;
   head_sha: string;
   head_repository: { id: number } | null;
   referenced_workflows?: { path: string; ref?: string }[];
@@ -57,15 +64,18 @@ export async function readClaim(request: Request): Promise<Claim> {
   return { id, repositoryId: Number(repositoryId), runId, attempt: Number(attempt), secret: await sha256(secret), token };
 }
 
-// Checks a run that the proxy does not know yet. The job says which pull request it is
-// for, because GitHub's record of a run from a fork does not. The caller has to compare
-// that pull request with the head this returns.
-export async function proveRun(claim: Claim, pull: unknown, env: Env): Promise<Run> {
-  if (!Number.isSafeInteger(pull) || (pull as number) < 1) throw new HttpError(400, "invalid_request_error", "the request does not name a pull request");
+const isNumber = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
+
+// Checks a run that the proxy does not know yet. The job says which pull request or issue
+// it is for, because GitHub's record of the run may not. The caller has to compare a pull
+// request with the head this returns.
+export async function proveRun(claim: Claim, body: unknown, env: Env): Promise<Run> {
+  const { pull, issue } = isObject(body) ? body : {};
+  if (isNumber(pull) === isNumber(issue)) throw new HttpError(400, "invalid_request_error", "the request does not name one pull request or issue");
 
   const { total_count: count, repositories } = await read<{
     total_count: number;
-    repositories: { id: number; full_name: string; owner: { id: number } }[];
+    repositories: { id: number; full_name: string; private: boolean; owner: { id: number } }[];
   }>(claim, "/installation/repositories");
   const repository = repositories[0];
   if (count !== 1 || repository?.id !== claim.repositoryId) throw refuse("the GITHUB_TOKEN does not belong to this repository");
@@ -86,8 +96,12 @@ export async function proveRun(claim: Claim, pull: unknown, env: Env): Promise<R
     throw refuse("this run did not upload the artifact that proves its secret");
   }
   requireRunning(run, claim);
-  if (run.event !== "pull_request") throw refuse("not a pull request event");
-  if (!(run.referenced_workflows ?? []).some((workflow) => env.WORKFLOWS.includes(fullName(workflow)))) {
+  const isReview = run.event === "pull_request";
+  if (!(isNumber(pull) ? isReview || run.event === "pull_request_review" : run.event === "issues")) {
+    throw refuse(`a run for the event ${run.event} cannot do this`);
+  }
+  const approved = isReview ? env.WORKFLOWS : env.ISSUE_WORKFLOWS;
+  if (!(run.referenced_workflows ?? []).some((workflow) => approved.includes(fullName(workflow)))) {
     throw refuse("not an approved workflow");
   }
   // Nothing says which job is calling, so this goes for all that have a runner.
@@ -95,19 +109,47 @@ export async function proveRun(claim: Claim, pull: unknown, env: Env): Promise<R
   if (!started.length || jobs.total_count > jobs.jobs.length || started.some(({ runner_group_name }) => runner_group_name !== "GitHub Actions")) {
     throw refuse("self-hosted runners are not supported");
   }
+  const task = isReview ? { pull: pull as number } : await findWork(claim, run, `/repos/${repository.full_name}`, { pull, issue }, env);
   return {
     id: claim.id,
     repository: repository.full_name,
     repositoryId: repository.id,
-    pull: pull as number,
+    private: repository.private,
+    ...task,
     head: { commit: run.head_sha, repositoryId: run.head_repository?.id },
     secret: claim.secret,
   };
 }
 
+// Only the owner can start work on an issue, by assigning it or by reviewing its pull
+// request. When somebody else runs a job again, GitHub may still name the owner.
+async function findWork(claim: Claim, run: RunRecord, repository: string, asked: { pull?: unknown; issue?: unknown }, env: Env): Promise<{ issue: number; pull?: number }> {
+  if (run.run_attempt !== 1) throw refuse(`running a job again does not start work. Assign the issue to ${env.REVIEWER} again`);
+  if ([run.actor, run.triggering_actor].some((actor) => String(actor?.id) !== env.OWNER_ID)) throw refuse("only the owner can start work on an issue");
+
+  if (isNumber(asked.issue)) {
+    const issue = await read<{ state: string; assignees: { login: string }[]; pull_request?: unknown }>(claim, `${repository}/issues/${asked.issue}`);
+    if (issue.pull_request) throw refuse("this is a pull request, not an issue");
+    if (issue.state !== "open") throw refuse("the issue is not open");
+    if (!issue.assignees.some(({ login }) => login === env.REVIEWER)) throw refuse(`${env.REVIEWER} is not assigned`);
+    return { issue: asked.issue };
+  }
+  const pull = await read<PullRequest>(claim, `${repository}/pulls/${asked.pull}`);
+  const [, issue] = /^krelbot\/issue-([1-9]\d*)$/.exec(pull.head.ref) ?? [];
+  if (pull.state !== "open") throw refuse("the pull request is not open");
+  if (pull.user?.login !== env.REVIEWER || pull.head.repo?.owner?.login !== env.REVIEWER || !isNumber(Number(issue))) {
+    throw refuse(`this pull request is not ${env.REVIEWER}'s work on an issue`);
+  }
+  if (pull.head.sha !== run.head_sha) throw refuse("this run is for another pull request, or for an earlier commit of this one");
+  return { issue: Number(issue), pull: asked.pull as number };
+}
+
+// Returns the run if it has a session already.
+export const findRun = async (claim: Claim, env: Env): Promise<Run | undefined> => env.SESSIONS.getByName(claim.id).recall(claim.secret);
+
 // Recognizes a run that has proved itself before, until it ends.
 export async function recallRun(claim: Claim, env: Env): Promise<Run> {
-  const run = await env.SESSIONS.getByName(claim.id).recall(claim.secret);
+  const run = await findRun(claim, env);
   if (!run) throw new HttpError(401, "authentication_error", "this run has no session, or this is not its secret");
   requireRunning(await read<RunRecord>(claim, `/repos/${run.repository}/actions/runs/${claim.runId}`), claim);
   return run;

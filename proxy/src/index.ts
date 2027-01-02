@@ -1,15 +1,18 @@
-// Krelbot's proxy: holds the Claude and GitHub credentials, so that review jobs
-// never have them. See "Auth proxy" in docs/design.md.
+// Krelbot's proxy: holds the Claude and GitHub credentials, so that jobs never have
+// them. See "Auth proxy" in docs/design.md.
 
 import { forward } from "./anthropic.ts";
 import { logInAsApp } from "./app.ts";
 import type { Env } from "./env.ts";
 import { getPullRequest, github, type PullRequest } from "./github.ts";
 import { bearer, HttpError, refuse, sha256 } from "./http.ts";
-import { proveRun, readClaim, recallRun, type Run } from "./proof.ts";
+import { relayGit } from "./git.ts";
+import { findRun, proveRun, readClaim, recallRun, type Run } from "./proof.ts";
 import { type CheckState, isObject, parseSubmission, writeCheck, writeReview } from "./review.ts";
 import { newSession } from "./session.ts";
+import { continueWork, startWork } from "./work.ts";
 
+export { Issue } from "./issue.ts";
 export { Session } from "./session.ts";
 
 const ROUTES: Record<string, (request: Request, env: Env) => Promise<Response>> = {
@@ -22,6 +25,7 @@ export default {
   async fetch(request, env) {
     try {
       const path = new URL(request.url).pathname;
+      if (path.startsWith("/v1/git/")) return await relayGit(request, env);
       if (request.method !== "POST" || !Object.hasOwn(ROUTES, path)) {
         throw new HttpError(404, "not_found_error", "no such endpoint");
       }
@@ -39,9 +43,15 @@ const checkUrl = (run: Run) => `https://github.com/${run.repository}/pull/${run.
 async function startSession(request: Request, env: Env): Promise<Response> {
   const claim = await readClaim(request);
   const body: unknown = await request.json().catch(() => undefined);
-  const run = await proveRun(claim, isObject(body) ? body.pull : undefined, env);
+  // Work on an issue asks for a new token before each round.
+  if ((await findRun(claim, env))?.issue) return continueWork(env, await recallRun(claim, env));
+  const run = await proveRun(claim, body, env);
+  return run.issue ? startWork(env, run) : startReview(env, run, run.pull!);
+}
+
+async function startReview(env: Env, run: Run, number: number): Promise<Response> {
   const token = await logInAsApp(env, run);
-  const pull = await getPullRequest(token, run.repository, run.pull);
+  const pull = await getPullRequest(token, run.repository, number);
   if (pull.state !== "open") throw refuse("the pull request is not open");
   requireOrigin(pull, run, env);
   if (run.head.commit !== pull.head.sha || run.head.repositoryId !== pull.head.repo?.id) {
@@ -91,12 +101,14 @@ async function callClaude(request: Request, env: Env): Promise<Response> {
 
 async function postReview(request: Request, env: Env): Promise<Response> {
   const run = await recallRun(await readClaim(request), env);
+  const { issue, pull: number } = run;
+  if (issue || !number) throw refuse("this run is not a review");
   const body: unknown = await request.json().catch(() => undefined);
   // The run was cancelled, usually because krelbot was assigned again. Nothing is posted.
   const cancelled = isObject(body) && body.cancelled === true;
   const submission = cancelled ? undefined : parseSubmission(body);
   const token = await logInAsApp(env, run);
-  const pull = submission && (await getPullRequest(token, run.repository, run.pull));
+  const pull = submission && (await getPullRequest(token, run.repository, number));
 
   const session = env.SESSIONS.getByName(run.id);
   const claimed = await session.claimReview();
@@ -162,7 +174,7 @@ async function postReview(request: Request, env: Env): Promise<Response> {
   if (event === "APPROVE") {
     // The check belongs to this commit, so a push does no harm. But the pull request
     // may have moved to another branch since.
-    const current = await getPullRequest(token, run.repository, run.pull).catch(() => undefined);
+    const current = await getPullRequest(token, run.repository, number).catch(() => undefined);
     if (!current || isOutdated(current)) event = "COMMENT";
   }
   await finishCheck(event === "APPROVE" ? "success" : event === "REQUEST_CHANGES" ? "failure" : "cancelled");
