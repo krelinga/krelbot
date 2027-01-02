@@ -110,7 +110,7 @@ export class Session extends DurableObject<Env> {
     if (state) await this.save({ ...state, check });
   }
 
-  // For a review that could not start, so that the job can try again.
+  // For a run that could not start, so that the job can try again.
   async forget(): Promise<void> {
     await this.ctx.storage.deleteAll();
   }

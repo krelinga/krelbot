@@ -12,8 +12,15 @@ export const issueOf = (env: Env, run: Run) => env.ISSUES.getByName(`${run.repos
 
 // Keeps the run, so that it can hand the issue back even if it cannot work on it.
 export async function startWork(env: Env, run: Run): Promise<Response> {
-  await issueOf(env, run).takeOver(run.id);
-  if (!(await env.SESSIONS.getByName(run.id).startWork(run))) throw new HttpError(409, "invalid_request_error", "this run already has a session");
+  const session = env.SESSIONS.getByName(run.id);
+  // Comes first, so that a run that works on one issue cannot take over another.
+  if (!(await session.startWork(run))) throw new HttpError(409, "invalid_request_error", "this run already has a session");
+  try {
+    await issueOf(env, run).takeOver(run.id);
+  } catch (error) {
+    await session.forget();
+    throw error;
+  }
   console.log({ event: "work started", repository: run.repository, issue: run.issue, pull: run.pull, run: run.id });
   return continueWork(env, run);
 }

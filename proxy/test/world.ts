@@ -211,6 +211,7 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
       case "GET /installation/repositories":
         return Response.json({ total_count: repositories.length, repositories });
       case "GET /repos/krelinga/example/issues/12":
+      case "GET /repos/krelinga/example/issues/13":
         return Response.json(world.issue);
       case "GET /repos/krelinga/example/pulls/7":
         return Response.json(world.pull);

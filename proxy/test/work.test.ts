@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -382,4 +382,17 @@ test("a branch that the proxy does not know is accepted by the next run, which t
   assert.equal(old.status, 403);
   assert.match(await message(old), /newer run/);
   assert.equal(world.to("/forks").length, 0);
+});
+
+test("a run cannot take over another issue than its own", async (t) => {
+  const { world, start } = await open(t);
+  const OTHER = "42-2000-1";
+  assert.ok(((await (await start()).json()) as Reply).token);
+  assert.ok(((await (await start({ issue: 13 }, OTHER)).json()) as Reply).token);
+  // A job can upload an artifact for a second secret.
+  const secret = "2".repeat(64);
+  world.job.artifacts.push({ name: `krelbot-${createHash("sha256").update(secret).digest("hex")}`, expired: false });
+  assert.equal((await world.send("/v1/sessions", proof({ secret }), { issue: 13 })).status, 409);
+  const reply = (await (await start({ issue: 13 }, OTHER)).json()) as Reply;
+  assert.deepEqual([reply.issue, Boolean(reply.token)], [13, true]);
 });
