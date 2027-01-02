@@ -345,7 +345,7 @@ Each step is its own pull request, except the first and the third.
 
 1. **The identities.** Mostly done: the three apps exist, and the [tests](#what-was-tested) of their permissions and of the merge rules passed. What is left is the checklist in [#20](https://github.com/krelinga/krelbot/issues/20), and giving `krelbot-push` the "Repository creation" permission.
 2. **The shared checkout.** Claude Code edits a file on the runner, and the container sees it and can change it too. The existing container cases in `workflow/test.sh` cover this without model calls. **Done:** it works with an ordinary user, with root, with Docker Compose and with Docker-in-Docker. A container that keeps its own copy of the repository, for example in a volume, is refused.
-3. **Reviews:** the new proof, the trigger by assigning, reviews under the name of `krelbot-reviews`, pull requests from `krelbot`'s forks, limits that come with the session, clearing an earlier pass when a review starts, and the new merge rules. The setup script changes each repository's workflow file, rules and instructions for agents. Once every repository uses `v2`, the proxy drops identity tokens, requested reviewers and the old login. This takes several pull requests. First, the proxy accepts the new proof next to identity tokens: **done**, see [the design](design.md#runs-without-an-identity-token). Then the proxy and `review.yml` do the rest of it for `v2`: **built**, see [the design](design.md#reviews-by-assignment), but not deployed or tried in the sandbox. Last, the setup script changes each repository.
+3. **Reviews:** the new proof, the trigger by assigning, reviews under the name of `krelbot-reviews`, pull requests from `krelbot`'s forks, limits that come with the session, clearing an earlier pass when a review starts, and the new merge rules. The setup script changes each repository's workflow file, rules and instructions for agents. Once every repository uses `v2`, the proxy drops identity tokens, requested reviewers and the old login. This takes several pull requests. First, the proxy accepts the new proof next to identity tokens: **done**, see [the design](design.md#runs-without-an-identity-token). Then the proxy and `review.yml` do the rest of it for `v2`: **done**, see [the design](design.md#reviews-by-assignment). Last, the setup script changes each repository: **built**, and the repositories are next.
 4. **The proxy, for issues:** issue sessions, creating forks, and the two new endpoints. Try git through a Worker and creating a fork first, in the sandbox, because both are new and [not proven](#not-proven-yet).
 5. **The workflow:** the loop, its prompts, and handing back. Try it in the sandbox.
 6. **The setup script and the guide, for issues:** the second workflow file, `CODEOWNERS`, the removed bypass, and for private repositories, their settings and how to create the fork. Then turn it on in this repository.
@@ -403,15 +403,15 @@ On December 31, 2026 and January 1, 2027, in [krelbot-sandbox](https://github.co
 
 **A fork that is behind:** the default branch of the private test fork is one commit behind the owner's. GitHub could still merge a pull request from it. That branch started from the older commit.
 
+**Reviews with `v2`:** on January 2, 2027, with the deployed proxy, in both sandboxes. A pull request from `krelbot`'s private fork was approved, with a commit that exists only in the fork. In the public one, a bug that was planted was found. The jobs had no identity token. A review through `v1` still worked with the same proxy.
+
 ## Not proven yet
 
 - Git works through a Worker on Cloudflare, and with GitHub. Only [a local trial](#what-was-tested) was done. This includes a large push, and a fetch from a private fork.
 - A branch that starts from the owner's newest commit can be pushed to a fork that is behind.
 - `krelbot-push` can create a fork of a public repository with "Repository creation" and its own key. If it needs a login of `krelbot` instead, the proxy has to keep a second one. That login could do no more than the app.
 - Actions is off in a fork that was created this way.
-- The proxy's side of the proof. Only GitHub's answers were tried.
 - krelbot can review a draft, and `krelbot-author` can still mark one as ready now that it only reads code.
-- The review job can check out a commit that is only in the fork.
 - GitHub's record of a run names the person who assigned the issue.
 - A review by the owner starts a run in a private repository, and while the pull request has merge conflicts. If not, the owner assigns the issue instead.
 - A continued Claude Code session accepts `--json-schema`. If not, each round starts a new session that reads the branch and the findings.

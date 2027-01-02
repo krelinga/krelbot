@@ -59,7 +59,7 @@ Everything inside the dev container is treated as untrusted, because the PR’s 
 
 ## Reviews by assignment
 
-**Krelbot is moving to a new way to start and post reviews,** so that agents can work [in a fork](milestone-6.md). The tag `v1` of `review.yml` has the old way, which the rest of this document describes. The tag `v2` gets the new one. The proxy supports both until every repository has changed, and then the old one goes away. What is different:
+**Krelbot is moving to a new way to start and post reviews,** so that agents can work [in a fork](milestone-6.md). The tag `v1` of `review.yml` has the old way, which the rest of this document describes. The tag `v2` has the new one, and the setup script [switches repositories](setup.md#switching-a-repository-from-v1) to it. The proxy supports both until every repository has changed, and then the old one goes away, here too. What is different:
 
 | | `v1` | `v2` |
 | --- | --- | --- |
@@ -73,6 +73,7 @@ Everything inside the dev container is treated as untrusted, because the PR’s 
 - **The check is cleared before a review starts.** If that fails, the review does not start, so an earlier pass on the same commit never outlasts a later review. GitHub does not reopen a completed check, so each review makes a new one, and the newest counts.
 - **Without a verdict, the check ends as `cancelled`,** which does not count as a pass. That goes for a review that failed, one whose pull request changed, one that GitHub did not accept, and a stacked PR without blocking findings. If the runner disappears, the check stays in progress, which is not a pass either.
 - **An approval is not withdrawn** if the pull request changes at the same moment. It does not count towards merging, and the check does not pass.
+- **The ruleset requires no approval,** because GitHub does not count the app’s. The check is what blocks, and a request for changes alone does not.
 - **After a review, the proxy unassigns `krelbot`,** so that assigning it again starts the next one.
 - **Assigning it again during a review** cancels the running job. That job tells the proxy, which ends its check and posts nothing. The new job waits for this.
 - **A push between the assignment and the start of the review** makes the proxy refuse, because the run is for the older commit.

@@ -14,7 +14,7 @@ export function shortfalls(wanted: Ruleset, live: Ruleset, defaultBranch: string
     }
     for (const [name, value] of Object.entries(rule.parameters ?? {})) {
       const actual = match.parameters?.[name];
-      if (!isEnough(value, actual)) found.push(`${name} is ${JSON.stringify(actual)}, not ${JSON.stringify(value)}`);
+      if (!isEnough(value, actual, name)) found.push(`${name} is ${JSON.stringify(actual)}, not ${JSON.stringify(value)}`);
     }
   }
   const extra = live.bypass_actors.filter((actor) => !allowed(wanted, actor));
@@ -32,7 +32,7 @@ export function repaired(wanted: Ruleset, live: Ruleset, defaultBranch: string):
     const parameters = { ...match.parameters };
     for (const [name, value] of Object.entries(rule.parameters)) {
       const actual = parameters[name];
-      if (isEnough(value, actual)) continue;
+      if (isEnough(value, actual, name)) continue;
       parameters[name] = Array.isArray(value) && Array.isArray(actual) ? [...actual.filter((item) => !value.some((other) => sameCheck(item, other))), ...value] : value;
     }
     return { type: rule.type, parameters };
@@ -58,10 +58,12 @@ const isCovered = ({ conditions: { ref_name } }: Ruleset, branch: string) =>
 const matches = (ref: string, defaultBranch: string) =>
   ref === "~DEFAULT_BRANCH" || ref === "~ALL" || matchesGlob(`refs/heads/${defaultBranch}`, ref);
 
-// A setting that is wanted off may also be on, because that is stricter.
-function isEnough(wanted: unknown, actual: unknown): boolean {
+// A setting that is wanted off may also be on, because that is stricter. But no approval
+// that anyone could give the owner's pull requests counts, so requiring one would stop
+// them for good.
+function isEnough(wanted: unknown, actual: unknown, name: string): boolean {
+  if (name === "required_approving_review_count") return Number(actual ?? 0) === wanted;
   if (wanted === false) return true;
-  if (typeof wanted === "number") return Number(actual ?? 0) >= wanted;
   if (Array.isArray(wanted)) {
     return wanted.every((item) => Array.isArray(actual) && actual.some((other) => sameCheck(item, other) && item.integration_id === other.integration_id));
   }
