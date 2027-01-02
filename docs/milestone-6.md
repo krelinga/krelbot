@@ -236,7 +236,7 @@ While the job waits for a review, two runners are in use. On private repositorie
 
 As in a review, Claude Code runs on the runner as a user with no privileges, and its shell commands run in the container. Five things are different:
 
-- **It can edit files,** so it shares one checkout with the container instead of reading its own copy. The container's checkout is mounted at the same path on the runner, in a way that makes the container's user and Claude Code's user the same one for these files. Nothing in it can run on the runner, and links in it are never followed there.
+- **It can edit files,** so it shares one checkout with the container instead of reading its own copy. The container's checkout is mounted at the same path on the runner, in a way that makes the container's user and Claude Code's user the same one for these files. Nothing in it can run on the runner, and links in it are never followed there. Files that another service keeps in the checkout, such as a database, stay that service's own.
 - **It is given the repository's `CLAUDE.md`,** from the checkout, as instructions and not only as context. Hooks, skills and MCP servers stay off, because they would run on the runner. The section about requesting krelbot does not apply here, and the prompt says so.
 - **Some files need the shell.** Claude Code's own editing tools [refuse to change](https://code.claude.com/docs/en/permission-modes) `.git`, `.devcontainer`, `.claude` and a few others when nobody is there to approve it. The prompt tells the agent to change those with a command.
 - **Commits leave the container as a git bundle,** which the script fetches into a clean copy. The script never runs git in a checkout that the container can change.
@@ -471,12 +471,18 @@ On December 31, 2026 and January 1, 2027, in [krelbot-sandbox](https://github.co
 - A review by the owner with a comment on a line started another run. It replied in the thread, pushed to the same branch, and asked for a review.
 - GitHub refused to take the pull request out of draft, with the message "Resource not accessible by integration". krelbot could review it as a draft.
 
+**The same in the private sandbox,** on the same day, where the owner is the code owner of every file:
+
+- The proxy turned Actions off in the private fork, where it was on, and pushed to it.
+- After krelbot approved the pull request, GitHub still blocked it until the owner approved it too. Merging it closed the issue.
+- The owner's review started a run there too. It fetched the branch from the private fork through the proxy.
+- GitHub asked the owner for a review when the pull request opened, but not again after the second run. The comment on the issue does that.
+
 ## Not proven yet
 
-- A fetch from a private fork works through a Worker on Cloudflare.
 - "Administration" is enough to create a fork that does not exist yet. If not, `krelbot-push` needs "Repository creation" as well.
 - Repeating a git command for 10 minutes is enough when GitHub answers with 429.
-- A review by the owner starts a run in a private repository, and while the pull request has merge conflicts. If not, the owner assigns the issue instead.
+- A review by the owner starts a run while the pull request has merge conflicts. If not, the owner assigns the issue instead.
 - A continued Claude Code session accepts `--json-schema`. If not, each round starts a new session that reads the branch and the findings.
 - Six rounds of 200 requests, and 5 hours, are about right.
 
