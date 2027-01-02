@@ -62,7 +62,8 @@ async function showProgress({ env, run, work, repository, token, input }: Contex
   return {};
 }
 
-// Opens the pull request as a draft, or changes its text. Input: title and text.
+// Opens the pull request, or changes its text. Not as a draft, because GitHub lets only
+// an app that can write code end one. Input: title and text.
 async function writePull(context: Context): Promise<object> {
   const { env, run, repository, token, input } = context;
   const title = text(input.title).replace(/\s+/g, " ").slice(0, MAX_TITLE);
@@ -79,7 +80,6 @@ async function writePull(context: Context): Promise<object> {
     body,
     head: `${env.REVIEWER}:${branchOf(run.issue!)}`,
     base,
-    draft: true,
   });
   return { pull: pull.number };
 }
@@ -112,14 +112,10 @@ async function requestReview(context: Context): Promise<object> {
   return { pull: number };
 }
 
-// Ends the work: posts a comment, and assigns the issue to the owner. Input: text, and
-// whether the pull request is ready for the owner. If a part fails, the job can ask
-// again, and only what is missing is done.
-async function handBack(context: Context): Promise<object> {
-  const { env, run, repository, token, input } = context;
+// Ends the work: posts a comment, and assigns the issue to the owner. Input: text. If a
+// part fails, the job can ask again, and only what is missing is done.
+async function handBack({ env, run, repository, token, input }: Context): Promise<object> {
   const body = text(input.text);
-  if (input.ready !== undefined && typeof input.ready !== "boolean") throw invalid("ready is not true or false");
-  if (input.ready) await markReady(env, await requirePull(context));
 
   // Noted before it is sent. Without a reply from GitHub, it may have been posted, and it
   // is not sent twice.
@@ -137,17 +133,6 @@ async function handBack(context: Context): Promise<object> {
   await send("could not unassign krelbot", token, "DELETE", path, { assignees: [env.REVIEWER] });
   await session(env, run).recordWork({ end: "done" });
   return {};
-}
-
-async function markReady(env: Env, pull: PullRequest): Promise<void> {
-  if (!pull.draft) return;
-  const query = "mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{isDraft}}}";
-  const response = await github(await logInAsKrelbot(env), "POST", "/graphql", { query, variables: { id: pull.node_id } });
-  // GitHub reports refusals with status 200.
-  const reply = await response.json<any>().catch(() => undefined);
-  if (reply?.data?.markPullRequestReadyForReview?.pullRequest?.isDraft !== false) {
-    throw new HttpError(502, "api_error", `could not mark the pull request as ready: HTTP ${response.status} ${reply?.errors?.[0]?.message ?? ""}`);
-  }
 }
 
 // The open pull request from the issue's branch in krelbot's fork. GitHub allows one.

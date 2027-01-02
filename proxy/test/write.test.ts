@@ -19,8 +19,6 @@ async function open(t: TestContext, settings = {}) {
   const pull = {
     ...world.pull,
     number: 7,
-    node_id: "PR_7",
-    draft: true,
     title: "",
     body: "",
     user: { login: "krelbot" },
@@ -47,12 +45,8 @@ async function open(t: TestContext, settings = {}) {
     const [method, path] = request.replace("/repos/krelinga/example", "").split(" ");
     if (request === SEARCH) return Response.json(hub.pulls);
     if (request === "GET /repos/krelinga/example") return Response.json({ default_branch: "main" });
-    if (request === "POST /graphql" && who === "krelbot" && body.variables.id === "PR_7") {
-      hub.pulls[0].draft = false;
-      return Response.json({ data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } });
-    }
     if (request.endsWith(" /repos/krelinga/example/pulls") && who === "krelbot") {
-      assert.deepEqual([body.head, body.base, body.draft], ["krelbot:krelbot/issue-12", "main", true]);
+      assert.deepEqual([body.head, body.base, body.draft], ["krelbot:krelbot/issue-12", "main", undefined]);
       hub.pulls.push({ ...pull, title: body.title, body: body.body });
       return Response.json(hub.pulls[0], { status: 201 });
     }
@@ -103,8 +97,7 @@ test("does the work of an issue, from the first comment to handing it back", asy
   assert.deepEqual(await ok(work("review")), { pull: 7 });
   assert.deepEqual(hub.changes, ["author: DELETE issues/7/assignees", "author: POST issues/7/assignees"]);
 
-  await ok(work("finish", { text: "Ready for you", ready: true }));
-  assert.equal(hub.pulls[0].draft, false);
+  await ok(work("finish", { text: "Ready for you" }));
   assert.deepEqual(hub.comments, { 501: "Halfway", 502: "Ready for you" });
   assert.deepEqual(hub.assigned["12"], ["krelinga"]);
 
@@ -138,7 +131,6 @@ test("refuses what does not belong to the run's issue", async (t) => {
     ["reply", { text: "x", comment: "90/../91" }],
     ["reply", { text: "x", comment: 0 }],
     ["finish", {}],
-    ["finish", { text: "x", ready: "yes" }],
   ] as const) {
     assert.equal((await work(action, input)).status, 400, `${action} ${JSON.stringify(input)}`);
   }
@@ -151,7 +143,7 @@ test("refuses what does not belong to the run's issue", async (t) => {
     { ...pull, head: { ...pull.head, repo: null } },
   ]) {
     hub.pulls = other ? [other as typeof pull] : [];
-    for (const [action, input] of [["reply", { comment: 90, text: "x" }], ["review", {}], ["finish", { text: "x", ready: true }]] as const) {
+    for (const [action, input] of [["reply", { comment: 90, text: "x" }], ["review", {}]] as const) {
       const response = await work(action, input);
       assert.equal(response.status, 403, action);
       assert.match(await message(response), /no open pull request/);
@@ -167,7 +159,6 @@ test("refuses what does not belong to the run's issue", async (t) => {
   assert.match(await message(late), /newer run/);
   assert.deepEqual(hub.assigned["12"], ["krelbot"]);
   await ok(work("finish", { text: "x" }, "42-2000-1"));
-  assert.ok(world.to("/graphql").every(({ body }) => !body.includes("markPull")));
 });
 
 test("a review's run cannot do any of it", async (t) => {
@@ -201,20 +192,18 @@ test("hands the issue back in full, even if GitHub fails on the way", async (t) 
     ["the comment is refused", "issues/12/comments", 403, 1],
     ["the reply to the comment is lost", "issues/12/comments", 0, 0],
     ["the owner cannot be assigned", "issues/12/assignees", 500, 1],
-    ["the pull request cannot be marked", "graphql", 200, 1],
   ] as const) {
     const { hub, pull, start, work } = await open(t);
     hub.pulls = [{ ...pull }];
     await ok(start());
     hub.failures.push([part, status]);
-    const response = await work("finish", { text: "Done", ready: true });
+    const response = await work("finish", { text: "Done" });
     assert.ok(response.status >= 500, name);
     assert.deepEqual(hub.assigned["12"], ["krelbot"], name);
-    await ok(work("finish", { text: "Done", ready: true }));
+    await ok(work("finish", { text: "Done" }));
     // A comment whose reply was lost may have been posted, so it is not sent again.
     assert.equal(Object.keys(hub.comments).length, comments, name);
     assert.deepEqual(hub.assigned["12"], ["krelinga"], name);
-    assert.equal(hub.pulls[0].draft, false, name);
   }
 });
 

@@ -21,12 +21,12 @@ Public and private repositories work the same way.
 
 1. The owner assigns an issue to `krelbot`.
 2. A comment appears on the issue, with a link to the run. It is edited as the work goes on, so progress does not send notifications.
-3. The agent works on the branch `krelbot/issue-N` in the fork. A draft pull request appears that links to the issue. It is reviewed, and the agent fixes what the review finds. It answers each review comment in its thread, saying what it changed or why it did not.
+3. The agent works on the branch `krelbot/issue-N` in the fork. A pull request appears that links to the issue. It is reviewed, and the agent fixes what the review finds. It answers each review comment in its thread, saying what it changed or why it did not.
 4. The run ends in one of three ways. Each posts a new comment, removes `krelbot` from the issue and assigns the owner:
 
 | How it ends | What the comment says |
 | --- | --- |
-| **Ready** | The review passed. The pull request is no longer a draft, so GitHub asks the owner for a review. If the issue needed no change to the code, the comment has the answer instead |
+| **Ready** | The review passed, and the pull request waits for the owner's approval. If the issue needed no change to the code, the comment has the answer instead |
 | **Question** | What the agent needs to know, and what it has done so far |
 | **Stopped** | Why: a failure, the time or usage limit, or five reviews without passing. It links to the log |
 
@@ -313,13 +313,14 @@ A request to `/v1/gh/work` names one `action`. Nothing in it says which issue or
 | `action` | Input | What it does |
 | --- | --- | --- |
 | `progress` | `text` | Writes the run's progress comment, or edits it |
-| `pull` | `title`, `text` | Opens the draft pull request, or changes its text. The proxy adds `Closes #N` |
+| `pull` | `title`, `text` | Opens the pull request, or changes its text. The proxy adds `Closes #N` |
 | `reply` | `comment`, `text` | Replies to a comment on a line. `comment` is the number of the first one in the thread, because GitHub does not accept a reply to a reply |
 | `review` | | Assigns `krelbot` to the pull request. A run may do this five times |
-| `finish` | `text`, `ready` | Hands the issue back: posts a new comment, assigns the owner and removes `krelbot`. With `ready`, the pull request is no longer a draft |
+| `finish` | `text` | Hands the issue back: posts a new comment, assigns the owner and removes `krelbot` |
 
 - **`finish` ends the run's session token, its pushing and these actions.** If GitHub fails halfway, the script sends it again, and the proxy does what is missing. It does not send a comment twice, even if it is not known whether the first one arrived.
-- **The comments come from `krelbot-author`.** The login of `krelbot` is used only to open the pull request and to mark it as ready.
+- **The comments come from `krelbot-author`.** The login of `krelbot` is used only to open the pull request.
+- **The pull request is not a draft.** GitHub refuses to let `krelbot-author` end one, through the app or through `krelbot`'s login, and others report that this takes write access to code. So GitHub asks the owner for a review when the pull request opens. The comment from `finish` says when it is ready. Until then, the check and the owner's approval block it.
 - **When the owner's review starts a run,** the proxy assigns the issue to `krelbot`.
 
 **The login of `krelbot`** lasts 8 hours and is refreshed with a second token, which changes each time. The proxy keeps both. The secret `AUTHOR_REFRESH_TOKEN` only starts it. Tokens that do not expire would be simpler, but GitHub [is ending them](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens) for new apps.
@@ -462,14 +463,19 @@ On December 31, 2026 and January 1, 2027, in [krelbot-sandbox](https://github.co
 
 **Reviews with `v2`:** on January 2, 2027, with the deployed proxy, in both sandboxes. A pull request from `krelbot`'s private fork was approved, with a commit that exists only in the fork. In the public one, a bug that was planted was found. The jobs had no identity token. A review through `v1` still worked with the same proxy.
 
+**Work on issues, through the deployed proxy:** on January 2, 2027, in the public sandbox. A script played the agent's part, without Claude.
+
+- Assigning an issue started a run. It pushed to the fork, opened a pull request as `krelbot`, and got it reviewed and approved. Pushes to `main` and to another issue's branch were refused.
+- An issue that ended in a question, and one whose run failed, came back to the owner with a comment that said so.
+- Actions was off in the fork. The workflows in the owner's repository still ran for the pull request.
+- A review by the owner with a comment on a line started another run. It replied in the thread, pushed to the same branch, and asked for a review.
+- GitHub refused to take the pull request out of draft, with the message "Resource not accessible by integration". krelbot could review it as a draft.
+
 ## Not proven yet
 
 - A fetch from a private fork works through a Worker on Cloudflare.
 - "Administration" is enough to create a fork that does not exist yet. If not, `krelbot-push` needs "Repository creation" as well.
-- With Actions off in the fork, the workflows in the owner's repository still run for its pull requests.
 - Repeating a git command for 10 minutes is enough when GitHub answers with 429.
-- krelbot can review a draft, and `krelbot`'s login to `krelbot-author` can still mark one as ready now that the app only reads code.
-- GitHub's record of a run names the person who assigned the issue.
 - A review by the owner starts a run in a private repository, and while the pull request has merge conflicts. If not, the owner assigns the issue instead.
 - A continued Claude Code session accepts `--json-schema`. If not, each round starts a new session that reads the branch and the findings.
 - Six rounds of 200 requests, and 5 hours, are about right.
