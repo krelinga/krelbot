@@ -107,7 +107,7 @@ Most of the owner's repositories are public. Once one of those is set up, the ow
 | The job's script, on the runner | The repository's `GITHUB_TOKEN`, read-only. [The run's secret](#how-a-job-proves-who-it-is). It never has a token that can push |
 | The proxy | The owner's Claude token, the keys of the three apps, and `krelbot`'s login to `krelbot-author` |
 
-That login replaces the one of today, which belongs to `krelbot-reviews`.
+That login replaces an earlier one, which belonged to `krelbot-reviews`.
 
 ## Starting a run
 
@@ -250,7 +250,7 @@ New scripts are in TypeScript. The existing ones stay in Bash until [#16](https:
 | `POST /anthropic/v1/messages` | Nothing |
 | `POST /v1/gh/reviews` | Takes the run's secret. Posts as `krelbot-reviews`, completes the check as cancelled if there is no verdict, and removes `krelbot` from the pull request |
 | `/v1/git/` | **New.** A git remote for the run's fork. [Passes on](#pushing-through-the-proxy) fetches, and pushes to the issue's branch |
-| `POST /v1/gh/work` | **New.** Does one of a few things in the owner's repository: update the progress comment, open the pull request or change its text, reply to a review comment, ask for a review, hand the issue back |
+| `POST /v1/gh/work` | **New.** Does one of a few things in the owner's repository: update the progress comment, open the pull request or change its text, reply to a review comment, ask for a review, hand the issue back. See [Writing on GitHub](#writing-on-github) |
 
 **The last two work only for a run with an issue session,** until it hands the issue back. `/v1/gh/work` acts only on the issue of that run and its pull request. So a job never has a token that can write to the owner's repository, not even to its issues.
 
@@ -303,6 +303,24 @@ If the branch moves after the proxy looked, GitHub refuses the push, because the
 **If GitHub answers with 429 too often,** the fallback is an endpoint that gives the script a token of `krelbot-push` for the fork, for each push. A job that was taken over could then push to the branches of other issues as well.
 
 **Git LFS is not supported,** because it sends files over a connection of its own, not through git. If the repository uses it, the script hands the issue back before the work starts.
+
+### Writing on GitHub
+
+A request to `/v1/gh/work` names one `action`. Nothing in it says which issue or pull request: that is always the run's own issue, and the open pull request from its branch.
+
+| `action` | Input | What it does |
+| --- | --- | --- |
+| `progress` | `text` | Writes the run's progress comment, or edits it |
+| `pull` | `title`, `text` | Opens the draft pull request, or changes its text. The proxy adds `Closes #N` |
+| `reply` | `comment`, `text` | Replies to a comment on a line. `comment` is the number of the first one in the thread, because GitHub does not accept a reply to a reply |
+| `review` | | Assigns `krelbot` to the pull request. A run may do this five times |
+| `finish` | `text`, `ready` | Hands the issue back: posts a new comment, assigns the owner and removes `krelbot`. With `ready`, the pull request is no longer a draft |
+
+- **`finish` ends the run's session token, its pushing and these actions.** If GitHub fails halfway, the script sends it again, and the proxy does what is missing. It does not send a comment twice, even if it is not known whether the first one arrived.
+- **The comments come from `krelbot-author`.** The login of `krelbot` is used only to open the pull request and to mark it as ready.
+- **When the owner's review starts a run,** the proxy assigns the issue to `krelbot`.
+
+**The login of `krelbot`** lasts 8 hours and is refreshed with a second token, which changes each time. The proxy keeps both. The secret `AUTHOR_REFRESH_TOKEN` only starts it. Tokens that do not expire would be simpler, but GitHub [is ending them](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens) for new apps.
 
 ### Limits on model calls
 
@@ -368,7 +386,7 @@ Each step is its own pull request, except the first and the third.
 1. **The identities.** Mostly done: the three apps exist, and the [tests](#what-was-tested) of their permissions and of the merge rules passed. What is left is the checklist in [#20](https://github.com/krelinga/krelbot/issues/20).
 2. **The shared checkout.** Claude Code edits a file on the runner, and the container sees it and can change it too. The existing container cases in `workflow/test.sh` cover this without model calls. **Done:** it works with an ordinary user, with root, with Docker Compose and with Docker-in-Docker. A container that keeps its own copy of the repository, for example in a volume, is refused.
 3. **Reviews:** the new proof, the trigger by assigning, reviews under the name of `krelbot-reviews`, pull requests from `krelbot`'s forks, limits that come with the session, clearing an earlier pass when a review starts, and the new merge rules. The setup script changes each repository's workflow file, rules and instructions for agents. Once every repository uses `v2`, the proxy drops identity tokens, requested reviewers and the old login. This takes several pull requests. First, the proxy accepts the new proof next to identity tokens: **done**, see [the design](design.md#recognizing-a-run). Then the proxy and `review.yml` do the rest of it for `v2`: **done**. The setup script changes each repository: **done**. Last, the proxy drops the old way: **done**.
-4. **The proxy, for issues:** issue sessions, creating forks and turning Actions off in them, and the two new endpoints. Trials of git through a Worker and of creating a fork: [**done**](#what-was-tested). This takes two pull requests. Sessions, forks and git: **built**, but not deployed. `/v1/gh/work` is next.
+4. **The proxy, for issues:** issue sessions, creating forks and turning Actions off in them, and the two new endpoints. Trials of git through a Worker and of creating a fork: [**done**](#what-was-tested). This takes two pull requests. Sessions, forks and git: **built**. `/v1/gh/work`: **built**. Next, both have to be deployed and tried in the sandbox.
 5. **The workflow:** the loop, its prompts, and handing back. Try it in the sandbox.
 6. **The setup script and the guide, for issues:** the second workflow file, `CODEOWNERS`, the removed bypass, and for private repositories, their settings and how to create the fork. Then turn it on in this repository.
 
@@ -448,7 +466,7 @@ On December 31, 2026 and January 1, 2027, in [krelbot-sandbox](https://github.co
 - "Administration" is enough to create a fork that does not exist yet. If not, `krelbot-push` needs "Repository creation" as well.
 - With Actions off in the fork, the workflows in the owner's repository still run for its pull requests.
 - Repeating a git command for 10 minutes is enough when GitHub answers with 429.
-- krelbot can review a draft, and `krelbot-author` can still mark one as ready now that it only reads code.
+- krelbot can review a draft, and `krelbot`'s login to `krelbot-author` can still mark one as ready now that the app only reads code.
 - GitHub's record of a run names the person who assigned the issue.
 - A review by the owner starts a run in a private repository, and while the pull request has merge conflicts. If not, the owner assigns the issue instead.
 - A continued Claude Code session accepts `--json-schema`. If not, each round starts a new session that reads the branch and the findings.

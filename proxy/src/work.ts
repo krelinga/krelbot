@@ -1,8 +1,9 @@
 // Runs that work on an issue. See docs/milestone-6.md.
 
 import type { Env } from "./env.ts";
-import { logInToPush } from "./app.ts";
+import { logInAsAuthor, logInToPush } from "./app.ts";
 import { branchOf, prepareFork, readBranch } from "./fork.ts";
+import { github } from "./github.ts";
 import { HttpError, refuse } from "./http.ts";
 import { limit } from "./limits.ts";
 import type { Run } from "./proof.ts";
@@ -22,7 +23,19 @@ export async function startWork(env: Env, run: Run): Promise<Response> {
     throw error;
   }
   console.log({ event: "work started", repository: run.repository, issue: run.issue, pull: run.pull, run: run.id });
+  if (run.pull) await showWork(env, run);
   return continueWork(env, run);
+}
+
+// The owner's review started this, so the issue is not assigned to krelbot yet. Not
+// worth failing for.
+async function showWork(env: Env, run: Run): Promise<void> {
+  try {
+    const response = await github(await logInAsAuthor(env, run), "POST", `/repos/${run.repository}/issues/${run.issue}/assignees`, { assignees: [env.REVIEWER] });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  } catch (error) {
+    console.error({ event: "could not assign the issue", repository: run.repository, issue: run.issue, reason: String(error) });
+  }
 }
 
 // Gives the run a token for one round of Claude Code, which replaces the one before it.
@@ -30,6 +43,7 @@ export async function startWork(env: Env, run: Run): Promise<Response> {
 // what the owner has to solve.
 export async function continueWork(env: Env, run: Run): Promise<Response> {
   const session = env.SESSIONS.getByName(run.id);
+  if (!(await session.work())) throw refuse("this run has handed its issue back");
   const fork = await prepareFork(env, run);
   if (!fork) return Response.json({ pending: "GitHub is still creating the fork" }, { status: 202 });
   if ("problem" in fork) return Response.json(fork);

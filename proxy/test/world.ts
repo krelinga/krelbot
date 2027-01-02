@@ -19,6 +19,7 @@ const { outputFiles } = await build({
 
 const reviewsKey = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const pushKey = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const authorKey = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const now = () => Math.floor(Date.now() / 1000);
 
 export const WORKFLOW = "krelinga/krelbot/.github/workflows/review.yml@refs/tags/v2";
@@ -75,6 +76,13 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
     onFork: () => Response.json({}, { status: 500 }),
     actionsStatus: 204,
     git: async (_call: Call, _body: Buffer) => new Response("", { status: 404 }),
+    // What krelbot-author and krelbot's login to it send. Tests answer it.
+    onWrite: (_who: "author" | "krelbot", _request: string, _body: any): Response => Response.json({}, { status: 404 }),
+    // GitHub accepts only the newest tokens, and each refresh replaces them.
+    refreshToken: "refresh-0",
+    accessToken: "none yet",
+    accessLifetime: 28800,
+    refreshes: 0,
     calls: [] as Call[],
     reviewStatuses: [] as number[],
     // Replies to the next checks. 0 drops the connection.
@@ -116,7 +124,7 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
     };
     world.calls.push(call);
     try {
-      const { status, headers, body } = call.url.startsWith("https://github.com/") ? await world.git(call, raw) : await reply(call);
+      const { status, headers, body } = call.url.startsWith("https://github.com/krelbot/") ? await world.git(call, raw) : await reply(call);
       response.writeHead(status, Object.fromEntries(headers));
       if (body) Readable.fromWeb(body as never).on("error", () => response.destroy()).pipe(response);
       else response.end();
@@ -129,10 +137,24 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
   async function reply(call: Call): Promise<Response> {
     const url = new URL(call.url);
     switch (url.origin) {
+      case "https://github.com": {
+        const form = new URLSearchParams(call.body);
+        if (url.pathname !== "/login/oauth/access_token" || form.get("client_id") !== "author-id") return new Response("", { status: 404 });
+        if (form.get("refresh_token") !== world.refreshToken) return Response.json({ error: "bad_refresh_token" });
+        // Leaves time for a second refresh to start, if anything would start one.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        world.refreshes++;
+        world.refreshToken = `refresh-${world.refreshes}`;
+        world.accessToken = `access-${world.refreshes}`;
+        return Response.json({ access_token: world.accessToken, refresh_token: world.refreshToken, expires_in: world.accessLifetime });
+      }
       case "https://api.github.com":
         if (call.headers.get("authorization") === "Bearer job-token") return answerJob(call, url);
         if (/^Bearer ey/.test(call.headers.get("authorization") ?? "")) return answerApp(call, url);
         if (/^Bearer push-/.test(call.headers.get("authorization") ?? "")) return answerPush(call, url);
+        for (const [who, token] of [["author", "author-token"], ["krelbot", world.accessToken]] as const) {
+          if (call.headers.get("authorization") === `Bearer ${token}`) return world.onWrite(who, `${call.method} ${url.pathname}${url.search}`, call.body && JSON.parse(call.body));
+        }
         if (call.headers.get("authorization") !== "Bearer app-token") return new Response("{}", { status: 401 });
         if (call.method === "DELETE" && url.pathname === "/repos/krelinga/example/issues/7/assignees") {
           world.unassigned.push(...JSON.parse(call.body).assignees);
@@ -166,12 +188,18 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
   function answerApp({ method, headers, body }: Call, { pathname }: URL): Response {
     const [header, payload, signature] = headers.get("authorization")!.slice(7).split(".");
     const { iss, iat, exp } = JSON.parse(Buffer.from(payload, "base64url").toString());
-    const valid = verify("sha256", Buffer.from(`${header}.${payload}`), (iss === "push-id" ? pushKey : reviewsKey).publicKey, Buffer.from(signature, "base64url"));
-    if (!valid || !["client-id", "push-id"].includes(iss) || iat > now() || exp <= now() || exp > now() + 600) return Response.json({}, { status: 401 });
+    const valid = verify("sha256", Buffer.from(`${header}.${payload}`), ({ "push-id": pushKey, "author-id": authorKey }[iss as string] ?? reviewsKey).publicKey, Buffer.from(signature, "base64url"));
+    if (!valid || !["client-id", "push-id", "author-id"].includes(iss) || iat > now() || exp <= now() || exp > now() + 600) return Response.json({}, { status: 401 });
     if (iss === "push-id") {
       if (method === "GET" && pathname === "/users/krelbot/installation") return Response.json({ id: 10 });
       if (method !== "POST" || pathname !== "/app/installations/10/access_tokens") return Response.json({}, { status: 404 });
       return Response.json({ token: `push-${Buffer.from(body).toString("base64url")}` }, { status: 201 });
+    }
+    if (iss === "author-id") {
+      if (method === "GET" && pathname === "/repos/krelinga/example/installation") return Response.json({ id: 11 });
+      if (method !== "POST" || pathname !== "/app/installations/11/access_tokens") return Response.json({}, { status: 404 });
+      const wanted = { repository_ids: [42], permissions: { issues: "write", pull_requests: "write" } };
+      return body === JSON.stringify(wanted) ? Response.json({ token: "author-token" }, { status: 201 }) : Response.json({}, { status: 422 });
     }
     if (method === "GET" && pathname === "/repos/krelinga/example/installation") return Response.json({ id: 9 });
     if (method !== "POST" || pathname !== "/app/installations/9/access_tokens") return Response.json({}, { status: 404 });
@@ -240,6 +268,9 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
         WORKFLOWS: [WORKFLOW],
         ISSUE_WORKFLOWS: [ISSUE_WORKFLOW],
         PUSH_CLIENT_ID: "push-id",
+        AUTHOR_CLIENT_ID: "author-id",
+        AUTHOR_KEY: authorKey.privateKey.export({ type: "pkcs8", format: "pem" }),
+        AUTHOR_REFRESH_TOKEN: "refresh-0",
         PUSH_KEY: pushKey.privateKey.export({ type: "pkcs8", format: "pem" }),
         REVIEWS_KEY: reviewsKey.privateKey.export({ type: "pkcs8", format: "pem" }),
         ...changes,
@@ -247,6 +278,7 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
       durableObjects: {
         SESSIONS: { className: "Session", useSQLite: true },
         ISSUES: { className: "Issue", useSQLite: true },
+        AUTHOR_LOGIN: { className: "AuthorLogin", useSQLite: true },
       },
       outboundService: { node: outside } as never,
     });
