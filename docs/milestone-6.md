@@ -286,11 +286,11 @@ If the branch moves after the proxy looked, GitHub refuses the push, because the
 
 **Cloudflare limits the size of a request,** to [100 MB](https://developers.cloudflare.com/workers/platform/limits/) on the smaller plans. If a push is larger, the run hands the issue back and says so. Pushes grow when the fork is far behind, because git also sends the commits that the fork is missing. If that becomes a problem, the proxy can [update the fork's default branch](https://docs.github.com/en/rest/branches/branches#sync-a-fork-branch-with-the-upstream-repository) first, which needs no pull request.
 
-**GitHub sometimes answers the proxy with "too many requests"** (429). In the trial, this came in bursts, and hit about a quarter of the requests, while requests that did not go through Cloudflare were fine. Workers share their addresses with other customers of Cloudflare, which is the likely reason. A new attempt worked within seconds, but GitHub asks for a wait of 5 minutes, so it may take longer. The proxy cannot repeat a push, because it does not keep it. So the script repeats the git command, for both fetches and pushes, with growing pauses for up to 10 minutes. After that, it hands the issue back and says why.
+**GitHub sometimes answers the proxy with "too many requests"** (429). In the trial, this came in bursts, and hit about a quarter of the requests, while requests that did not go through Cloudflare were fine. Workers share their addresses with other customers of Cloudflare, which is the likely reason. A new attempt worked within seconds, but GitHub asks for a wait of 5 minutes, so it may take longer. The proxy cannot repeat a push, because it does not keep it. So the script repeats the git command, for both fetches and pushes, with growing pauses for up to 10 minutes. After that, it hands the issue back and says why. GitHub ends a cancelled job after about 5 minutes, so after a cancellation the script gives up after one minute, and the commits that were not pushed are lost.
+
+**If GitHub answers with 429 too often,** the fallback is an endpoint that gives the script a token of `krelbot-push` for the fork, for each push. A job that was taken over could then push to the branches of other issues as well.
 
 **Git LFS is not supported,** because it sends files over a connection of its own, not through git. If the repository uses it, the script hands the issue back before the work starts.
-
-**If that happens too often,** the fallback is an endpoint that gives the script a token of `krelbot-push` for the fork, for each push. A job that was taken over could then push to the branches of other issues as well.
 
 ### Limits on model calls
 
