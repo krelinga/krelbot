@@ -15,7 +15,7 @@ import { github } from "./github.ts";
 import { bearer, HttpError, refuse, sha256 } from "./http.ts";
 import type { Run } from "./run.ts";
 
-interface Claim {
+export interface Claim {
   id: string;
   repositoryId: number;
   runId: string;

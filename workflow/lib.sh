@@ -17,13 +17,14 @@ because() { printf '%s\n' "$1" >"$state/reason"; }
 die() { because "$1"; printf '::error::%s\n' "$1"; exit 1; }
 
 # call_proxy PATH BODY_FILE OUT_FILE : prints the HTTP status. Proves which run this is
-# with a new identity token from GitHub.
+# with the secret from make-secret.sh, and GH_TOKEN, which holds the job's GITHUB_TOKEN.
 call_proxy() {
-  local identity
-  identity=$(curl -sSf --retry 3 --max-time 20 -H @<(printf 'Authorization: Bearer %s' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN") \
-    "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=krelbot-proxy" | jq -er .value) || return
+  local secret
+  secret=$(<"$state/secret") || return
   curl -sS --max-time 40 -o "$3" -w '%{http_code}' -X POST "$PROXY$1" \
-    -H @<(printf 'Authorization: Bearer %s' "$identity") -H 'Content-Type: application/json' --data-binary @"$2"
+    -H @<(printf 'Authorization: Bearer %s-%s-%s.%s\nX-GitHub-Token: %s\n' \
+      "$GITHUB_REPOSITORY_ID" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$secret" "$GH_TOKEN") \
+    -H 'Content-Type: application/json' --data-binary @"$2"
 }
 
 # container_works FOLDER : whether Claude Code's user can run a command in the dev container.

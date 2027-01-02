@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# Posts the review. If an earlier step failed, posts a comment that says why instead.
+# Posts the review. If an earlier step failed, posts a comment that says why instead. If
+# the run was cancelled, as JOB_STATUS says, only tells the proxy, and posts nothing.
 . "$(dirname "$0")/lib.sh"
 
 # post FILE : try a few times. This cannot post twice, because the proxy accepts one
@@ -19,6 +20,11 @@ post() {
   return 1
 }
 
+if [[ $JOB_STATUS == cancelled ]]; then
+  echo '{"cancelled": true}' >"$state/cancelled.json"
+  post "$state/cancelled.json"
+  exit
+fi
 if [[ -e $state/review.json ]]; then
   if post "$state/review.json"; then exit 0; fi
   because 'The review is done, but could not be posted.'

@@ -57,6 +57,28 @@ flowchart LR
 
 Everything inside the dev container is treated as untrusted, because the PR’s own code runs there. The parts outside it handle identity, the review and posting. A dev container that gets control of the runner can reach those too; see [the accepted risk](#the-accepted-risk).
 
+## Reviews by assignment
+
+**Krelbot is moving to a new way to start and post reviews,** so that agents can work [in a fork](milestone-6.md). The tag `v1` of `review.yml` has the old way, which the rest of this document describes. The tag `v2` gets the new one. The proxy supports both until every repository has changed, and then the old one goes away. What is different:
+
+| | `v1` | `v2` |
+| --- | --- | --- |
+| A review starts when `krelbot` is | Requested as a reviewer | Assigned |
+| The job proves who it is with | An OIDC token | [A secret and an artifact](#runs-without-an-identity-token) |
+| Reviews come from | `krelbot`, through the app | The app `krelbot-reviews` itself |
+| Pull requests from a fork | Refused | Accepted from `krelbot`’s fork, if `krelbot` is the author |
+| The `krelbot/review` check | Set when the verdict is posted | In progress from the start of the session |
+| What merging depends on | An approval and the check | [The check, and the code owner](milestone-6.md#merging) |
+
+- **The check is cleared before a review starts.** If that fails, the review does not start, so an earlier pass on the same commit never outlasts a later review. GitHub does not reopen a completed check, so each review makes a new one, and the newest counts.
+- **Without a verdict, the check ends as `cancelled`,** which does not count as a pass. That goes for a review that failed, one whose pull request changed, one that GitHub did not accept, and a stacked PR without blocking findings. If the runner disappears, the check stays in progress, which is not a pass either.
+- **An approval is not withdrawn** if the pull request changes at the same moment. It does not count towards merging, and the check does not pass.
+- **After a review, the proxy unassigns `krelbot`,** so that assigning it again starts the next one.
+- **Assigning it again during a review** cancels the running job. That job tells the proxy, which ends its check and posts nothing. The new job waits for this.
+- **A push between the assignment and the start of the review** makes the proxy refuse, because the run is for the older commit.
+
+The app needs no login for this. The proxy signs in with the app’s private key, and gets a token for one repository that can only write reviews and checks.
+
 ## Trigger and GitHub identity
 
 The machine user and the GitHub App do different jobs, and the design needs both. The user is what people pick in the Reviewers menu. The app supplies narrow, short-lived permissions.
@@ -224,7 +246,7 @@ The repository, PR number and run come from the [token’s signed claims](https:
 
 ### Runs without an identity token
 
-GitHub gives no OIDC token to a pull request from a fork, which is where [agents will work](milestone-6.md#how-a-job-proves-who-it-is). The proxy therefore accepts a second kind of proof. No workflow uses it yet, and it will replace OIDC once every repository has changed.
+GitHub gives no OIDC token to a pull request from a fork, which is where [agents will work](milestone-6.md#how-a-job-proves-who-it-is). The proxy therefore accepts a second kind of proof, which [`v2`](#reviews-by-assignment) uses.
 
 The job makes up a secret of 64 hexadecimal digits, and uploads an artifact named `krelbot-` and the secret’s SHA-256 hash. Each request then has two headers, and the one that starts the session also names the pull request, as `{"pull": 7}`:
 
@@ -233,13 +255,14 @@ Authorization: Bearer REPOSITORY_ID-RUN_ID-RUN_ATTEMPT.SECRET
 X-GitHub-Token: the job’s GITHUB_TOKEN
 ```
 
-The proxy uses the `GITHUB_TOKEN` to ask GitHub about the run, which needs `actions: read`. All of these have to hold, and the last item in the list above as well:
+The proxy uses the `GITHUB_TOKEN` to ask GitHub about the run, which needs `actions: read`. All of these have to hold:
 
 - The token acts as `github-actions[bot]`, and covers exactly one repository, which belongs to the owner.
 - GitHub lists the artifact under this run. A job cannot add one to another run.
 - This attempt of the run is in progress, its event is `pull_request`, and every job that has started is on GitHub’s own machines.
 - The run calls krelbot’s own `review.yml` at an approved version.
-- The run’s commit and the repository that it came from are those of the pull request. If someone pushed since the run was started, the proxy refuses, and the review has to be requested again.
+- The run’s commit and the repository that it came from are those of the pull request. If someone pushed since the run was started, the proxy refuses, and `krelbot` has to be assigned again.
+- The pull request is open and has `krelbot` assigned. It comes from the repository itself, or from `krelbot`’s fork with `krelbot` as its author.
 
 To post the review, the proxy compares the secret with the one that started the session, and checks that the run is still in progress.
 
@@ -250,6 +273,8 @@ This shows which run is calling, but not which job in it. A workflow that the pu
 The proxy must [pass `anthropic-version` and `anthropic-beta` through unchanged and stream without buffering](https://code.claude.com/docs/en/llm-gateway-protocol). It also counts requests per session. It does not restrict which models can be used: that would mean parsing every request, and the expected model is already among the most expensive. The cap limits the number of requests but not their size, so a stolen session token could still use a large share of the allowance. Keep extra usage turned off for the account, so that this cannot cost money.
 
 **Credential.** The proxy holds a [one-year token from `claude setup-token`](https://code.claude.com/docs/en/authentication), which Anthropic provides for CI and scripts. The job passes its session token as `CLAUDE_CODE_OAUTH_TOKEN`, so the unmodified Claude Code client sends the headers a subscription login needs. The proxy replaces only the `Authorization` header. [Milestone 2](milestone-2.md) confirmed that this works.
+
+**Limits on a review.** A session allows 200 model calls and lasts 60 minutes. The owner can change both in Cloudflare’s dashboard, with the Worker’s variables `MAX_REQUESTS` (up to 2000) and `SESSION_MINUTES` (up to 240). That needs no deployment, and deployments keep the values. A value that makes no sense is ignored and logged. With `v2`, the job gets the end of the session from the proxy, and gives each of its two passes half of the time that is left after setting up. `v1` has its own limit of 15 minutes for each pass.
 
 **Usage limits.** Reviews draw on the same allowance as the owner’s interactive Claude Code use. When the limit is reached, krelbot comments that the review could not run, and the author can re-request later.
 
@@ -262,7 +287,7 @@ The proxy is a TypeScript Cloudflare Worker with SQLite-backed Durable Objects, 
 - **Long streams work.** Workers have [no hard time limit while the caller stays connected](https://developers.cloudflare.com/workers/platform/limits/), and waiting on Anthropic does not count as CPU time.
 - **Token refresh is safe.** One Durable Object owns the GitHub token pair and refreshes it one request at a time. It refreshes at least monthly, so that the refresh token does not expire unused. If the Worker is interrupted between GitHub replacing the tokens and storing them, `krelbot` has to authorize the app again.
 - **Sessions are isolated.** Each run gets its own Durable Object, holding its PR, commit, expiry and request count.
-- **Secrets are few.** The Claude token is stored as a Worker secret, and so is the GitHub refresh token that starts `krelbot`’s login. GitHub accepts that one once; the Durable Object holds the tokens that follow. Setting a new one logs `krelbot` in again. The app’s client secret is not needed, because `krelbot` authorizes the app through device flow, and [those tokens refresh without it](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens).
+- **Secrets are few.** The Claude token is stored as a Worker secret, and so are the private key of `krelbot-reviews` (`REVIEWS_KEY`, in PKCS #8 format) and the GitHub refresh token that starts `krelbot`’s login. GitHub accepts that one once; the Durable Object holds the tokens that follow. Setting a new one logs `krelbot` in again. The app’s client secret is not needed, because `krelbot` authorizes the app through device flow, and [those tokens refresh without it](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens).
 
 The proxy runs on Cloudflare’s [paid plan](https://developers.cloudflare.com/workers/platform/pricing/), which starts at $5 a month and allows 30 seconds of CPU time per request. The free plan allows 10 ms. The proxy was built to fit that, so it passes response streams through without parsing them. In [milestone 4](milestone-4.md#what-the-tests-showed), model calls took 1–4 ms, but approvals took 6–11 ms.
 
@@ -279,6 +304,8 @@ Logs record the repository, PR, run and request count, but not prompts or code.
 A PR can take over the runner through its dev container: with a privileged container, which Docker-in-Docker needs, or with a changed config, which can run commands on the runner itself. It could then fake its own review, including the approval and the check. It could also use the session token until that runs out, and request identity tokens for other services that trust the repository. It cannot get the owner’s Claude token or `krelbot`’s GitHub login, and it cannot review other PRs.
 
 This is accepted, because only accounts that can push to a repository can open PRs that krelbot reviews. Today, those are the owner and the owner’s agents. **Reconsider it before adding other collaborators.** Splitting the workflow into jobs would not help, because the job that runs the review still writes the findings. [Milestone 4](milestone-4.md#why-not-split-the-jobs) compares the options.
+
+With `v2`, such code cannot request identity tokens, because the job has no permission for it.
 
 The workflow accepts no secrets, and repositories must not pass it any with `secrets: inherit`, because code that takes over the runner could read them.
 

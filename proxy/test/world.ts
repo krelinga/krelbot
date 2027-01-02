@@ -3,7 +3,7 @@
 
 import { build } from "esbuild";
 import { convertV4MiniflareOptions, Miniflare, Response } from "miniflare";
-import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, sign, verify } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { text } from "node:stream/consumers";
@@ -19,6 +19,7 @@ const { outputFiles } = await build({
 
 const newKey = () => generateKeyPairSync("rsa", { modulusLength: 2048 });
 const githubKey = newKey();
+const reviewsKey = newKey();
 export const strangerKey = newKey();
 
 const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -67,9 +68,11 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
   const world = {
     pull: {
       state: "open",
-      head: { sha: "c0ffee", repo: { id: 42 } as { id: number } | null },
+      user: { login: "krelinga" },
+      head: { sha: "c0ffee", repo: { id: 42, owner: { login: "krelinga" } } as { id: number; owner?: { login: string } } | null },
       base: { ref: "main", sha: "ba5e", repo: { id: 42, default_branch: "main" } },
       requested_reviewers: [{ login: "someone" }, { login: "krelbot" }],
+      assignees: [{ login: "someone" }, { login: "krelbot" }],
     },
     // What GitHub tells a job about itself. Tests replace parts of it.
     job: {
@@ -99,6 +102,10 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
     // Replies to the next checks. 0 drops the connection.
     checkStatuses: [] as number[],
     withdrawalLost: false,
+    // Who GitHub says asked for each review and check.
+    actors: [] as string[],
+    unassigned: [] as string[],
+    unassignStatus: 200,
     pullAvailable: true,
     keysAvailable: true,
     // Runs when GitHub receives a review.
@@ -161,12 +168,20 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
       }
       case "https://api.github.com":
         if (call.headers.get("authorization") === "Bearer job-token") return answerJob(call, url);
-        if (call.headers.get("authorization") !== `Bearer ${world.accessToken}`) return new Response("{}", { status: 401 });
+        if (/^Bearer ey/.test(call.headers.get("authorization") ?? "")) return answerApp(call, url);
+        const isApp = call.headers.get("authorization") === "Bearer app-token";
+        if (isApp && call.method === "DELETE" && url.pathname === "/repos/krelinga/example/issues/7/assignees") {
+          world.unassigned.push(...JSON.parse(call.body).assignees);
+          return Response.json({}, { status: world.unassignStatus });
+        }
+        if (call.method !== "GET" && /reviews|check-runs/.test(url.pathname)) world.actors.push(isApp ? "app" : "krelbot");
+        if (!isApp && call.headers.get("authorization") !== `Bearer ${world.accessToken}`) return new Response("{}", { status: 401 });
         if (!call.headers.get("user-agent")) return new Response("{}", { status: 403 });
         if (call.method === "GET" && url.pathname === "/repos/krelinga/example/pulls/7") return Response.json(world.pull, { status: world.pullAvailable ? 200 : 500 });
         if (call.method === "POST" && url.pathname === "/repos/krelinga/example/pulls/7/reviews") {
           if (world.withdrawalLost && call.body.includes("withdraws the approval")) throw new Error("connection lost");
           const status = world.reviewStatuses.shift() ?? 200;
+          if (!status) throw new Error("connection lost");
           world.onReview();
           return Response.json({ html_url: "https://github.com/review" }, { status });
         }
@@ -184,6 +199,19 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
         return world.anthropic(call);
     }
     return new Response(`unexpected request to ${call.url}`, { status: 599 });
+  }
+
+  // For a request that the app signed itself.
+  function answerApp({ method, headers, body }: Call, { pathname }: URL): Response {
+    const [header, payload, signature] = headers.get("authorization")!.slice(7).split(".");
+    const { iss, iat, exp } = JSON.parse(Buffer.from(payload, "base64url").toString());
+    const valid = verify("sha256", Buffer.from(`${header}.${payload}`), reviewsKey.publicKey, Buffer.from(signature, "base64url"));
+    if (!valid || iss !== "client-id" || iat > now() || exp <= now() || exp > now() + 600) return Response.json({}, { status: 401 });
+    if (method === "GET" && pathname === "/repos/krelinga/example/installation") return Response.json({ id: 9 });
+    if (method !== "POST" || pathname !== "/app/installations/9/access_tokens") return Response.json({}, { status: 404 });
+    const wanted = { repository_ids: [42], permissions: { checks: "write", pull_requests: "write" } };
+    if (body !== JSON.stringify(wanted)) return Response.json({}, { status: 422 });
+    return Response.json({ token: "app-token" }, { status: 201 });
   }
 
   function answerJob({ method, body }: Call, { pathname, searchParams }: URL): Response {
@@ -218,8 +246,7 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
         OWNER_ID: "301524",
         REVIEWER: "krelbot",
         WORKFLOWS: [WORKFLOW],
-        MAX_REQUESTS: 200,
-        SESSION_MINUTES: 60,
+        REVIEWS_KEY: reviewsKey.privateKey.export({ type: "pkcs8", format: "pem" }),
         ...changes,
       },
       durableObjects: {

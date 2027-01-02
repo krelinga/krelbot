@@ -4,6 +4,11 @@
 . "$(dirname "$0")/lib.sh"
 
 because 'The review crashed or ran out of time.'
+# The proxy decides how long a review may take, and setting up has used some of that.
+# Each of the two passes gets half of the rest, except a minute for what is in between.
+left=$(($(date -d "$(jq -r .expires_at "$state/session.json")" +%s) - $(date +%s) - 60))
+((left >= 120)) || die 'Setting up took so long that no time was left for the review.'
+export KRELBOT_TIMEOUT=$((left / 2))s
 printf '%s\n\n%s\n' "$TITLE" "$DESCRIPTION" >"$state/description"
 CLAUDE_CODE_OAUTH_TOKEN=$(jq -r .token "$state/session.json")
 export CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_BASE_URL=$PROXY/anthropic KRELBOT_CLAUDE_USER=$CLAUDE_USER

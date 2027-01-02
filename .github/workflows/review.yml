@@ -1,10 +1,10 @@
 # Reviews a pull request as krelbot. Other repositories call this when krelbot is
-# requested; see "Trigger" in docs/design.md. The plan and reasons are in
+# assigned to one; see "Reviews by assignment" in docs/design.md. The plan and reasons are in
 # docs/milestone-4.md.
 #
 # The dev container can take over this runner, if the pull request's config lets it. So
 # there must be nothing here to protect: no secrets, and no permission to change
-# anything. The identity token is good for one session and one review with the proxy.
+# anything. What proves this run to the proxy is good for one session and one review.
 name: Krelbot review
 on:
   workflow_call:
@@ -17,19 +17,23 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      id-token: write
-    # A newer request for the same pull request replaces this one.
+      # Both are for the proxy, which looks up this run with the job's token.
+      actions: read
+      pull-requests: read
+    # When krelbot is assigned again, the new run waits until this one has stopped, and
+    # told the proxy.
     concurrency:
       group: krelbot-review-${{ github.event.pull_request.number }}
       cancel-in-progress: true
-    # The steps' own limits are what counts. Those between the start of the session and
-    # the end of the review add up to its 60 minutes.
-    timeout-minutes: 75
+    # The proxy decides how long a review takes, from the start of the session: 60
+    # minutes, unless the owner changed it. This only has to fit the most that the proxy
+    # accepts, which is 240.
+    timeout-minutes: 260
     env:
       PROXY: https://krelbot-proxy.krelinga.workers.dev
       # If a new release of either one breaks reviews, set the last good version here
-      # (such as 2.1.358 or 0.93.0) instead of latest, and move the v1 tag to that commit.
-      # Then request krelbot again; the button to re-run a job would use the old workflow.
+      # (such as 2.1.358 or 0.93.0) instead of latest, and move the v2 tag to that commit.
+      # Then assign krelbot again; the button to re-run a job would use the old workflow.
       CLAUDE_CODE_VERSION: latest
       DEVCONTAINER_CLI_VERSION: latest
     steps:
@@ -42,9 +46,23 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: krelbot
           persist-credentials: false
+      - name: Make a secret
+        id: secret
+        run: krelbot/workflow/make-secret.sh
+      - name: Show which run has the secret
+        timeout-minutes: 3
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.secret.outputs.artifact }}
+          path: ${{ steps.secret.outputs.folder }}
+          if-no-files-found: error
+          retention-days: 1
       - name: Start a session
         id: session
-        timeout-minutes: 2
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: ${{ github.event.pull_request.number }}
         run: krelbot/workflow/start-session.sh
       - name: Check out the pull request
         timeout-minutes: 5
@@ -64,14 +82,15 @@ jobs:
         timeout-minutes: 3
         run: krelbot/workflow/check-claude.sh
       - name: Review
-        timeout-minutes: 32
         env:
           TITLE: ${{ github.event.pull_request.title }}
           DESCRIPTION: ${{ github.event.pull_request.body }}
-          # For each of the two passes.
-          KRELBOT_TIMEOUT: 15m
         run: krelbot/workflow/review.sh
       - name: Post the review, or say why there is none
-        if: ${{ !cancelled() && steps.session.outcome == 'success' }}
+        # Also when the run was cancelled, so that the check does not stay in progress.
+        if: ${{ always() && steps.session.outcome == 'success' }}
         timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_STATUS: ${{ job.status }}
         run: krelbot/workflow/post-review.sh
