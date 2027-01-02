@@ -2,7 +2,7 @@
 #
 # If KRELBOT_CLAUDE_USER is set, Claude Code runs as that user, who needs no access to
 # anything except the checkout and the directory that holds the diff. KRELBOT_MODEL
-# chooses another model.
+# chooses another model. If KRELBOT_EDITS is set, Claude Code can also change files.
 
 # as_claude COMMAND... : run a command as that user. sudo passes on only these variables.
 as_claude() {
@@ -33,10 +33,12 @@ run_claude() (
   export CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1
   # Git refuses to work in another user's checkout otherwise.
   export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=$repo
+  tools=Bash,Read,Grep,Glob
+  [[ -z ${KRELBOT_EDITS-} ]] || tools+=,Edit,Write
   # --restricted keeps the file tools inside the checkout and the diff's directory.
   # The setting that does the same also refuses most shell commands.
   as_claude timeout "$timeout" claude -p --safe-mode --restricted --strict-mcp-config --add-dir "$change" \
-    --tools Bash,Read,Grep,Glob --allowedTools Bash,Read,Grep,Glob \
+    --tools "$tools" --allowedTools "$tools" \
     --permission-mode dontAsk --no-session-persistence --model "${KRELBOT_MODEL:-claude-opus-5-6}" \
     --output-format json --json-schema "$schema" "$@"
 )

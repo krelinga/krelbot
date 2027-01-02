@@ -2,13 +2,16 @@
 #
 # Usage: test.sh CASE
 #
+# A case that starts with edit- lets Claude Code change the container's checkout.
+#
 # Tests the workflow's scripts with a real dev container, but without the proxy, model
 # calls or a pull request. Changes the machine: it adds a user and files that only root
 # can remove. Run it only on a GitHub-hosted runner, as .github/workflows/test.yml does.
 [[ ${RUNNER_ENVIRONMENT-} == github-hosted ]] || { echo 'Run this only on a GitHub-hosted runner.' >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
-name=$1
+name=$1 edits=
+[[ $name != edit-* ]] || { edits=yes name=${name#edit-}; export KRELBOT_EDITS=1; }
 failures=0
 
 # expect WHAT WANTED GOT : WANTED is the text itself, or a pattern.
@@ -69,6 +72,8 @@ ATTACK
     wanted='*because Claude Code looks for its own files there.' ;;
   odd-folder) echo "{ $image, \"workspaceMount\": \"source=\${localWorkspaceFolder},target=/a b,type=bind\", \"workspaceFolder\": \"/a b\" }" >"$config"
     wanted='*in a directory that krelbot cannot use*' ;;
+  volume) echo "{ $image, \"workspaceMount\": \"source=krelbot-test,target=/work/app,type=volume\", \"workspaceFolder\": \"/work/app\" }" >"$config"
+    wanted='The dev container does not use the checkout that it was started with*' ;;
   *) die "unknown case: $name" ;;
 esac
 git -C "$repo" init -q
@@ -123,15 +128,47 @@ expect 'the runner lets nobody else read the checkout of the container' '*Permis
 expect 'the user of Claude Code cannot become root' 'no' "$(as_claude sudo -n true 2>/dev/null || echo no)"
 expect 'it cannot use Docker' 'no' "$(as_claude docker ps 2>/dev/null || echo no)"
 expect 'it cannot change the files that decide what runs' '' \
-  "$(for f in "$ROOT_FILES" "$ROOT_FILES"/* /usr/lib /usr /etc/sudoers.d "$folder" "$folder/tracked" "$folder/.git/config" "$(dirname "$folder")" "$(command -v claude)"; do as_claude test ! -w "$f" || echo "$f"; done)"
+  "$(for f in "$ROOT_FILES" "$ROOT_FILES"/* /usr/lib /usr /etc/sudoers.d $([[ -n $edits ]] || echo "$folder" "$folder/tracked" "$folder/.git/config") "$(dirname "$folder")" "$(command -v claude)"; do as_claude test ! -w "$f" || echo "$f"; done)"
 expect 'it can only pass on a command' '*command not found*' "$(as_claude sudo -n "$ROOT_FILES/run-in-container" '--help' 2>&1 < <(sleep 2))"
 
-# The reviewer's copy.
-expect "the reviewer's copy is clean" '' "$(git -C "$folder" status --porcelain)"
-expect 'links in it are plain files' '/etc/passwd' "$(<"$folder/link")"
-expect 'it has no links' '' "$(find "$folder" -type l)"
 run 'echo made > made; echo more >> tracked' >/dev/null
-expect 'the container has its own copy' 'no tracked' "$([[ -e $folder/made ]] || echo no) $(<"$folder/tracked")"
+if [[ -z $edits ]]; then
+  # The reviewer's copy.
+  expect "the reviewer's copy is clean" '' "$(git -C "$folder" status --porcelain)"
+  expect 'links in it are plain files' '/etc/passwd' "$(<"$folder/link")"
+  expect 'it has no links' '' "$(find "$folder" -type l)"
+  expect 'the container has its own copy' 'no tracked' "$([[ -e $folder/made ]] || echo no) $(<"$folder/tracked")"
+else
+  # The shared checkout.
+  write() { as_claude bash -c 'echo "$2" >>"$1"' - "$folder/$1" "$2" 2>&1; }
+  expect 'Claude Code sees what the container makes' made "$(as_claude cat "$folder/made")"
+  write made by-claude
+  expect 'the container sees what Claude Code changes' $'made\nby-claude' "$(run 'cat made')"
+  as_claude mkdir "$folder/new"; write new/file new
+  expect 'its files belong to the user of the container' "$(run 'id -un; id -gn')" "$(run 'stat -c %U new/file; stat -c %G new/file')"
+  expect 'the container can change and remove them' gone "$(run 'echo more >>new/file && rm -r new && echo gone')"
+  run 'umask 077; mkdir private; echo private >private/file; chmod 444 tracked' >/dev/null
+  write private/file by-claude
+  expect 'permissions do not keep Claude Code out' $'private\nby-claude' "$(run 'cat private/file')"
+  expect 'the original files are writable too' ok "$(as_claude sh -c 'echo x >"$1"/bin/tool && echo ok' - "$folder" 2>&1)"
+  expect 'links are not followed' '*Too many levels of symbolic links*' "$(as_claude cat "$folder/link" 2>&1)"
+  run 'ln -s /proc/self/environ environ; mkdir -p d; ln -s /tmp d/out' >/dev/null
+  expect 'links to directories or to a process are not either' '*Too many levels*Too many levels*' "$(as_claude cat "$folder/environ" 2>&1; write d/out/krelbot-escaped x)"
+  run 'cp /bin/cat tool && chmod 6755 tool' >/dev/null
+  expect 'programs in it do not run on the runner' '*Permission denied*' "$(as_claude "$folder/tool" /etc/hostname 2>&1)"
+  expect 'they do in the container' ok "$(run './tool /etc/hostname >/dev/null && echo ok')"
+  expect 'the user of Claude Code cannot run git' 'no no' "$(as_claude git --version 2>/dev/null || echo no) $(as_claude "$(git --exec-path)/git" --version 2>/dev/null || echo no)"
+  expect 'others still can' 'git version*' "$(git --version)"
+  # The container can replace any directory, .git included.
+  run 'mv .git old-git && mkdir .git && mv old-git/* .git/ && echo replaced >.git/replaced' >/dev/null
+  expect 'the container can replace .git, and Claude Code sees that' replaced "$(as_claude cat "$folder/.git/replaced")"
+  if [[ $name == user ]]; then
+    run 'sudo sh -c "echo root >by-root"' >/dev/null
+    expect 'files of another user in the container can be read, and changed there' $'root\n*denied*\nok' \
+      "$(as_claude cat "$folder/by-root"; write by-root x; run 'sudo sh -c "echo x >>by-root" && echo ok')"
+  fi
+  run 'rm -rf private d environ tool by-root; chmod 644 tracked' >/dev/null
+fi
 
 case $name in
   flaky-setup)
@@ -169,20 +206,27 @@ if [[ $name == user ]]; then
     local copy
     copy=$(mktemp -d)
     cp -R "$here" "$here/../review" "$copy"
+    mkdir -m 700 "$copy/krelbot"
+    cp "$state/folder" "$copy/krelbot"
     sed -i "$3" "$copy/review/claude.sh"
     ! cmp -s "$copy/review/claude.sh" "$here/../review/claude.sh" || die "$3 changes nothing"
     RUNNER_TEMP=$copy "$copy/$(basename "$here")/check-claude.sh" >"$copy/log" 2>&1 &
     copies+=("$copy") broke+=("$1") reasons+=("$2")
   }
   copies=() broke=() reasons=()
-  broken 'commands on the runner' 'it does not run commands in the dev container' 's/CLAUDE_CODE_SHELL_PREFIX=$wrapper/UNUSED=1/'
-  broken 'refused commands' 'it does not run commands in the dev container' 's/--allowedTools Bash,/--allowedTools /'
-  broken 'reads outside the checkout' 'it can read files outside the checkout' 's/--restricted //'
-  broken 'a planted CLAUDE.md' "it loads the repository's CLAUDE.md" 's/--safe-mode --restricted //'
-  broken 'hooks' "it runs hooks or MCP servers" 's/--safe-mode --restricted //; s/^  cd "$repo"/  rm -f "$repo\/CLAUDE.md"; cd "$repo"/'
-  broken 'tools that change files' 'it offers these tools: Bash, Edit*' 's/--tools Bash,/--tools Edit,Bash,/'
-  broken 'a missing answer format' 'it *' 's/ --json-schema "$schema"//'
-  broken 'an unknown option' 'it stopped early' 's/--safe-mode/--no-such-option/'
+  if [[ -n $edits ]]; then
+    broken 'refused edits' 'the dev container does not see its changes' 's/--allowedTools "$tools"/--allowedTools "${tools%,Edit,Write}"/'
+    broken 'writes outside the checkout' 'it can write files outside the checkout' 's/--restricted //'
+  else
+    broken 'commands on the runner' 'it does not run commands in the dev container' 's/CLAUDE_CODE_SHELL_PREFIX=$wrapper/UNUSED=1/'
+    broken 'refused commands' 'it does not run commands in the dev container' 's/--allowedTools "$tools"/--allowedTools "${tools#Bash,}"/'
+    broken 'reads outside the checkout' 'it can read files outside the checkout' 's/--restricted //'
+    broken 'a planted CLAUDE.md' "it loads the repository's CLAUDE.md" 's/--safe-mode --restricted //'
+    broken 'hooks' "it runs hooks or MCP servers" 's/--safe-mode --restricted //; s/^  cd "$repo"/  rm -f "$repo\/CLAUDE.md"; cd "$repo"/'
+    broken 'tools that change files' 'it offers these tools: Bash, Edit*' 's/--tools "$tools"/--tools "Edit,$tools"/'
+    broken 'a missing answer format' 'it *' 's/ --json-schema "$schema"//'
+    broken 'an unknown option' 'it stopped early' 's/--safe-mode/--no-such-option/'
+  fi
   wait
   for i in "${!copies[@]}"; do
     expect "the check notices ${broke[i]}" "*does not behave as krelbot needs: *${reasons[i]}*" "$(<"${copies[i]}/krelbot/reason")"

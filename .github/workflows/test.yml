@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [user, root, compose, docker, no-config, no-bash, flaky-setup, broken-setup, missing-mount, taken-folder, home-folder, claude-folder, odd-folder]
+        case: [user, root, compose, docker, no-config, no-bash, flaky-setup, broken-setup, missing-mount, taken-folder, home-folder, claude-folder, odd-folder, edit-user, edit-root, edit-compose, edit-docker, edit-volume]
     env:
       CLAUDE_CODE_VERSION: latest
       DEVCONTAINER_CLI_VERSION: latest
