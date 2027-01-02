@@ -14,6 +14,10 @@ export interface Run {
   repository: string;
   repositoryId: number;
   pull: number;
+  // Only for runs that prove themselves without an identity token: what they were
+  // started for, and the digest of their secret.
+  head?: { commit: string; repositoryId?: number };
+  secret?: string;
 }
 
 export async function identifyRun(request: Request, env: Env): Promise<Run> {

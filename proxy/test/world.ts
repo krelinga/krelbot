@@ -3,7 +3,7 @@
 
 import { build } from "esbuild";
 import { convertV4MiniflareOptions, Miniflare, Response } from "miniflare";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { text } from "node:stream/consumers";
@@ -49,6 +49,13 @@ export function identity(claims: Record<string, unknown> = {}, { key = githubKey
   return `${signed}.${alg === "none" ? "" : sign("sha256", Buffer.from(signed), key.privateKey).toString("base64url")}`;
 }
 
+// What a job sends when it has no identity token.
+export const SECRET = "5ec4e7".padEnd(64, "0");
+export const proof = ({ id = "42-1000-1", secret = SECRET, token = "job-token" } = {}) => ({
+  authorization: `Bearer ${id}.${secret}`,
+  ...(token && { "x-github-token": token }),
+});
+
 export interface Call {
   method: string;
   url: string;
@@ -63,6 +70,24 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
       head: { sha: "c0ffee", repo: { id: 42 } as { id: number } | null },
       base: { ref: "main", sha: "ba5e", repo: { id: 42, default_branch: "main" } },
       requested_reviewers: [{ login: "someone" }, { login: "krelbot" }],
+    },
+    // What GitHub tells a job about itself. Tests replace parts of it.
+    job: {
+      viewer: "github-actions[bot]",
+      repositories: [{ id: 42, full_name: "krelinga/example", owner: { id: 301524 } }],
+      run: {
+        status: "in_progress",
+        event: "pull_request",
+        run_attempt: 1,
+        head_sha: "c0ffee",
+        head_repository: { id: 42 } as { id: number } | null,
+        referenced_workflows: [{ path: WORKFLOW.replace("refs/tags/", ""), ref: "refs/tags/v1" }] as object[] | undefined,
+      },
+      // The second one has not started yet.
+      jobs: [{ runner_id: 5, runner_group_name: "GitHub Actions" }, { runner_id: null, runner_group_name: null }] as object[],
+      artifacts: [{ name: `krelbot-${createHash("sha256").update(SECRET).digest("hex")}`, expired: false }],
+      // The path that fails, and how.
+      failure: undefined as [string, number] | undefined,
     },
     calls: [] as Call[],
     // GitHub accepts only the newest tokens, and each refresh replaces them.
@@ -85,6 +110,8 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
     checks: [] as Record<string, unknown>[],
     states: () => world.checkCalls().map(({ status, conclusion }) => (status === "completed" ? conclusion : status)),
     reviews: () => world.to("/reviews").map(({ body }) => JSON.parse(body)),
+    send: (path: string, headers: Record<string, string>, body: unknown = {}) =>
+      runtime.dispatchFetch(`https://proxy.test${path}`, { method: "POST", headers, body: JSON.stringify(body) }),
     post: (path: string, token?: string, body: unknown = {}) =>
       runtime.dispatchFetch(`https://proxy.test${path}`, {
         method: "POST",
@@ -133,6 +160,7 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
         return Response.json({ access_token: world.accessToken, refresh_token: world.refreshToken, expires_in: world.accessLifetime });
       }
       case "https://api.github.com":
+        if (call.headers.get("authorization") === "Bearer job-token") return answerJob(call, url);
         if (call.headers.get("authorization") !== `Bearer ${world.accessToken}`) return new Response("{}", { status: 401 });
         if (!call.headers.get("user-agent")) return new Response("{}", { status: 403 });
         if (call.method === "GET" && url.pathname === "/repos/krelinga/example/pulls/7") return Response.json(world.pull, { status: world.pullAvailable ? 200 : 500 });
@@ -156,6 +184,26 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
         return world.anthropic(call);
     }
     return new Response(`unexpected request to ${call.url}`, { status: 599 });
+  }
+
+  function answerJob({ method, body }: Call, { pathname, searchParams }: URL): Response {
+    const { viewer, repositories, run, jobs, artifacts, failure } = world.job;
+    if (failure && pathname.endsWith(failure[0])) return Response.json({}, { status: failure[1] });
+    switch (`${method} ${pathname}`) {
+      case "POST /graphql":
+        return Response.json(body.includes("viewer") ? { data: { viewer: { login: viewer } } } : {});
+      case "GET /installation/repositories":
+        return Response.json({ total_count: repositories.length, repositories });
+      case "GET /repos/krelinga/example/actions/runs/1000":
+        return Response.json(run);
+      case "GET /repos/krelinga/example/actions/runs/1000/attempts/1/jobs":
+        return Response.json({ total_count: jobs.length, jobs: jobs.slice(0, Number(searchParams.get("per_page"))) });
+      case "GET /repos/krelinga/example/actions/runs/1000/artifacts": {
+        const found = artifacts.filter(({ name }) => name === searchParams.get("name"));
+        return Response.json({ total_count: found.length, artifacts: found });
+      }
+    }
+    return Response.json({}, { status: 404 });
   }
 
   const options = (changes: Record<string, unknown>) =>

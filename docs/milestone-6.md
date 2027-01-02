@@ -299,11 +299,11 @@ This is accepted, because it takes both a faked review and somebody who reuses t
 
 ## Build order
 
-Each step is its own pull request, except the first.
+Each step is its own pull request, except the first and the third.
 
 1. **The identities.** Mostly done: the three apps exist, and the [tests](#what-was-tested) of their permissions and of the merge rules passed. What is left is the checklist in [#20](https://github.com/krelinga/krelbot/issues/20).
 2. **The shared checkout.** Claude Code edits a file on the runner, and the container sees it and can change it too. The existing container cases in `workflow/test.sh` cover this without model calls. **Done:** it works with an ordinary user, with root, with Docker Compose and with Docker-in-Docker. A container that keeps its own copy of the repository, for example in a volume, is refused.
-3. **Reviews:** the new proof, the trigger by assigning, reviews under the name of `krelbot-reviews`, pull requests from `krelbot`'s forks, limits that come with the session, clearing an earlier pass when a review starts, and the new merge rules. The setup script changes each repository's workflow file, rules and instructions for agents. Once every repository uses `v2`, the proxy drops identity tokens, requested reviewers and the old login.
+3. **Reviews:** the new proof, the trigger by assigning, reviews under the name of `krelbot-reviews`, pull requests from `krelbot`'s forks, limits that come with the session, clearing an earlier pass when a review starts, and the new merge rules. The setup script changes each repository's workflow file, rules and instructions for agents. Once every repository uses `v2`, the proxy drops identity tokens, requested reviewers and the old login. This takes several pull requests. First, the proxy accepts the new proof next to identity tokens: **done**, see [the design](design.md#runs-without-an-identity-token).
 4. **The proxy, for issues:** issue sessions and the two new endpoints.
 5. **The workflow:** the loop, its prompts, and handing back. Try it in the sandbox.
 6. **The setup script and the guide, for issues:** the second workflow file, `CODEOWNERS`, the removed bypass, the settings for private repositories, and how to create the fork. Then turn it on in this repository.
