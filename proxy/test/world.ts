@@ -3,7 +3,7 @@
 
 import { build } from "esbuild";
 import { convertV4MiniflareOptions, Miniflare, Response } from "miniflare";
-import { createHash, generateKeyPairSync, sign, verify } from "node:crypto";
+import { createHash, generateKeyPairSync, verify } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { text } from "node:stream/consumers";
@@ -17,40 +17,12 @@ const { outputFiles } = await build({
   write: false,
 });
 
-const newKey = () => generateKeyPairSync("rsa", { modulusLength: 2048 });
-const githubKey = newKey();
-const reviewsKey = newKey();
-export const strangerKey = newKey();
-
-const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+const reviewsKey = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const now = () => Math.floor(Date.now() / 1000);
 
-export const WORKFLOW = "krelinga/krelbot/.github/workflows/review.yml@refs/tags/v1";
+export const WORKFLOW = "krelinga/krelbot/.github/workflows/review.yml@refs/tags/v2";
 
-// An identity token like the ones GitHub Actions issues.
-export function identity(claims: Record<string, unknown> = {}, { key = githubKey, alg = "RS256", kid = "key-1" } = {}) {
-  const payload = {
-    iss: "https://token.actions.githubusercontent.com",
-    aud: "krelbot-proxy",
-    iat: now(),
-    nbf: now() - 300,
-    exp: now() + 300,
-    event_name: "pull_request",
-    job_workflow_ref: WORKFLOW,
-    ref: "refs/pull/7/merge",
-    repository: "krelinga/example",
-    repository_id: "42",
-    repository_owner_id: "301524",
-    run_id: "1000",
-    run_attempt: "1",
-    runner_environment: "github-hosted",
-    ...claims,
-  };
-  const signed = `${encode({ alg, typ: "JWT", kid })}.${encode(payload)}`;
-  return `${signed}.${alg === "none" ? "" : sign("sha256", Buffer.from(signed), key.privateKey).toString("base64url")}`;
-}
-
-// What a job sends when it has no identity token.
+// What a job sends to prove which run it is.
 export const SECRET = "5ec4e7".padEnd(64, "0");
 export const proof = ({ id = "42-1000-1", secret = SECRET, token = "job-token" } = {}) => ({
   authorization: `Bearer ${id}.${secret}`,
@@ -71,7 +43,6 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
       user: { login: "krelinga" },
       head: { sha: "c0ffee", repo: { id: 42, owner: { login: "krelinga" } } as { id: number; owner?: { login: string } } | null },
       base: { ref: "main", sha: "ba5e", repo: { id: 42, default_branch: "main" } },
-      requested_reviewers: [{ login: "someone" }, { login: "krelbot" }],
       assignees: [{ login: "someone" }, { login: "krelbot" }],
     },
     // What GitHub tells a job about itself. Tests replace parts of it.
@@ -84,7 +55,7 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
         run_attempt: 1,
         head_sha: "c0ffee",
         head_repository: { id: 42 } as { id: number } | null,
-        referenced_workflows: [{ path: WORKFLOW.replace("refs/tags/", ""), ref: "refs/tags/v1" }] as object[] | undefined,
+        referenced_workflows: [{ path: WORKFLOW.replace("refs/tags/", ""), ref: "refs/tags/v2" }] as object[] | undefined,
       },
       // The second one has not started yet.
       jobs: [{ runner_id: 5, runner_group_name: "GitHub Actions" }, { runner_id: null, runner_group_name: null }] as object[],
@@ -93,21 +64,12 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
       failure: undefined as [string, number] | undefined,
     },
     calls: [] as Call[],
-    // GitHub accepts only the newest tokens, and each refresh replaces them.
-    refreshToken: "refresh-0",
-    accessToken: "none yet",
-    accessLifetime: 28800,
-    refreshes: 0,
     reviewStatuses: [] as number[],
     // Replies to the next checks. 0 drops the connection.
     checkStatuses: [] as number[],
-    withdrawalLost: false,
-    // Who GitHub says asked for each review and check.
-    actors: [] as string[],
     unassigned: [] as string[],
     unassignStatus: 200,
     pullAvailable: true,
-    keysAvailable: true,
     // Runs when GitHub receives a review.
     onReview: () => {},
     anthropic: async (_: Call) => new Response("reply"),
@@ -125,7 +87,8 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
         headers: token === undefined ? {} : { authorization: `Bearer ${token}` },
         body: typeof body === "string" ? body : JSON.stringify(body),
       }),
-    start: async (claims = {}) => (await (await world.post("/v1/sessions", identity(claims))).json()) as Record<string, string>,
+    start: async () => (await (await world.send("/v1/sessions", proof(), { pull: 7 })).json()) as Record<string, string>,
+    review: (submission: unknown) => world.send("/v1/gh/reviews", proof(), submission),
     setSettings: (changes: Record<string, unknown>) => runtime.setOptions(options({ ...settings, ...changes })),
     runtime: undefined as unknown as Miniflare,
   };
@@ -153,33 +116,17 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
   async function reply(call: Call): Promise<Response> {
     const url = new URL(call.url);
     switch (url.origin) {
-      case "https://token.actions.githubusercontent.com":
-        if (!world.keysAvailable) return new Response("", { status: 500 });
-        return Response.json({ keys: [{ ...githubKey.publicKey.export({ format: "jwk" }), kid: "key-1", alg: "RS256", use: "sig" }] });
-      case "https://github.com": {
-        const form = new URLSearchParams(call.body);
-        if (form.get("refresh_token") !== world.refreshToken) return Response.json({ error: "bad_refresh_token" });
-        // Leaves time for a second refresh to start, if anything would start one.
-        await new Promise((resolve) => setTimeout(resolve, 50));
-        world.refreshes++;
-        world.refreshToken = `refresh-${world.refreshes}`;
-        world.accessToken = `access-${world.refreshes}`;
-        return Response.json({ access_token: world.accessToken, refresh_token: world.refreshToken, expires_in: world.accessLifetime });
-      }
       case "https://api.github.com":
         if (call.headers.get("authorization") === "Bearer job-token") return answerJob(call, url);
         if (/^Bearer ey/.test(call.headers.get("authorization") ?? "")) return answerApp(call, url);
-        const isApp = call.headers.get("authorization") === "Bearer app-token";
-        if (isApp && call.method === "DELETE" && url.pathname === "/repos/krelinga/example/issues/7/assignees") {
+        if (call.headers.get("authorization") !== "Bearer app-token") return new Response("{}", { status: 401 });
+        if (call.method === "DELETE" && url.pathname === "/repos/krelinga/example/issues/7/assignees") {
           world.unassigned.push(...JSON.parse(call.body).assignees);
           return Response.json({}, { status: world.unassignStatus });
         }
-        if (call.method !== "GET" && /reviews|check-runs/.test(url.pathname)) world.actors.push(isApp ? "app" : "krelbot");
-        if (!isApp && call.headers.get("authorization") !== `Bearer ${world.accessToken}`) return new Response("{}", { status: 401 });
         if (!call.headers.get("user-agent")) return new Response("{}", { status: 403 });
         if (call.method === "GET" && url.pathname === "/repos/krelinga/example/pulls/7") return Response.json(world.pull, { status: world.pullAvailable ? 200 : 500 });
         if (call.method === "POST" && url.pathname === "/repos/krelinga/example/pulls/7/reviews") {
-          if (world.withdrawalLost && call.body.includes("withdraws the approval")) throw new Error("connection lost");
           const status = world.reviewStatuses.shift() ?? 200;
           if (!status) throw new Error("connection lost");
           world.onReview();
@@ -241,7 +188,6 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
       compatibilityDate: "2026-12-01",
       bindings: {
         CLAUDE_OAUTH_TOKEN: "real-claude-token",
-        GITHUB_REFRESH_TOKEN: "refresh-0",
         GITHUB_CLIENT_ID: "client-id",
         OWNER_ID: "301524",
         REVIEWER: "krelbot",
@@ -251,7 +197,6 @@ export async function createWorld(t: TestContext, settings: Record<string, unkno
       },
       durableObjects: {
         SESSIONS: { className: "Session", useSQLite: true },
-        GITHUB_LOGIN: { className: "GitHubLogin", useSQLite: true },
       },
       outboundService: { node: outside } as never,
     });

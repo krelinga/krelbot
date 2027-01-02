@@ -2,7 +2,7 @@
 #
 # Makes the secret that proves to the proxy which run this is, and a folder to upload as
 # an artifact named after the secret's hash. GitHub records which run uploaded it. See
-# "Runs without an identity token" in docs/design.md.
+# "Recognizing a run" in docs/design.md.
 . "$(dirname "$0")/lib.sh"
 
 secret=$(openssl rand -hex 32)

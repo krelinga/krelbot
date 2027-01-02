@@ -13,7 +13,7 @@ Tools for working with GitHub. The first reviews pull requests with Claude Code,
 
 ## Changes that are not live after merging
 
-- **The review job, `workflow/` and `review/`** come from the tag `v2`, in every repository, this one included. Until the last one has switched, some still use `v1`. A pull request that changes them is reviewed by the old version. To release, the owner moves the tag. Never move `v1` to `main`, which needs another workflow file in each repository: see "Reviews by assignment" in `docs/design.md`. Ask before doing it, then assign krelbot to an example in [krelbot-demo](https://github.com/krelinga/krelbot-demo/pulls) to see that it works.
+- **The review job, `workflow/` and `review/`** come from the tag `v2`, in every repository, this one included. A pull request that changes them is reviewed by the old version. To release, the owner moves the tag. Ask before doing it, then assign krelbot to an example in [krelbot-demo](https://github.com/krelinga/krelbot-demo/pulls) to see that it works.
 - **The proxy** changes when `npm run deploy` runs in `proxy/`. Ask first.
 
 Try risky changes in [krelbot-sandbox](https://github.com/krelinga/krelbot-sandbox). The open pull requests in krelbot-demo are examples, so do not merge or close them.

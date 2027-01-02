@@ -57,8 +57,7 @@ export async function setUp(repository: string, tools: Tools): Promise<boolean> 
     if (joined) say(`ok       ${REVIEWER} is a collaborator`);
     else await invite();
 
-    // Only an approval by the app shows whether it has access. One by the user
-    // krelbot is from before the app posted its own reviews, and says nothing.
+    // Only an approval by the app shows whether it has access.
     const works = await hasApproved(repository, github);
     if (works) say(`ok       ${REVIEWER} has approved a pull request here`);
     else left.push(`Give the app access to the repository, under "Repository access": ${APP_SETTINGS}`);
@@ -98,7 +97,7 @@ export async function setUp(repository: string, tools: Tools): Promise<boolean> 
 
     async function proposeFiles() {
       const review = (url: string) =>
-        works ? `Merge ${url}, once ${REVIEWER} has approved it` : `Assign ${REVIEWER} to ${url}. Once it is approved, run this script again before you merge it, in case a ruleset has to change first`;
+        `Assign ${REVIEWER} to ${url}, and merge it once it is approved`;
       const pulls = await github.list(`${api}/pulls?state=open`);
       const open = pulls.find(({ head }) => head.ref.startsWith(BRANCH) && head.repo?.full_name.toLowerCase() === repository.toLowerCase());
       if (open) {
@@ -195,7 +194,7 @@ const DESCRIPTION = `Sets this repository up for [krelbot](https://github.com/${
 
 - The workflow starts a review when \`${REVIEWER}\` is assigned to a pull request.
 - \`CODEOWNERS\` makes @${OWNER} responsible for the files that control krelbot, and what its container may do on the runner. It does not cover what runs inside the container, such as package scripts, because krelbot never trusts that.
-- \`CLAUDE.md\` tells author agents how to get a pull request reviewed. The number of rounds before they stop and ask is only a default. If older instructions were replaced, check that nothing of your own is lost.
+- \`CLAUDE.md\` tells author agents how to get a pull request reviewed. The number of rounds before they stop and ask is only a default.
 
 Assign \`${REVIEWER}\` here before merging this. That shows that it works in this repository.
 `;

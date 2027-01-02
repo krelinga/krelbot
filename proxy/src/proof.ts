@@ -1,5 +1,5 @@
-// Proves which workflow run is calling, without an identity token: GitHub gives none to
-// a pull request from a fork. See "How a job proves who it is" in docs/milestone-6.md.
+// Proves which workflow run is calling. GitHub's own identity tokens cannot do that,
+// because a pull request from a fork gets none. See "Recognizing a run" in docs/design.md.
 //
 // The job makes up a secret, and uploads an artifact that is named after its hash.
 // GitHub records which run uploaded it. Each request then has:
@@ -13,9 +13,20 @@
 import type { Env } from "./env.ts";
 import { github } from "./github.ts";
 import { bearer, HttpError, refuse, sha256 } from "./http.ts";
-import type { Run } from "./run.ts";
 
-export interface Claim {
+export interface Run {
+  // Unique to one attempt of one run.
+  id: string;
+  repository: string;
+  repositoryId: number;
+  pull: number;
+  // What the run was started for.
+  head: { commit: string; repositoryId?: number };
+  // Digest of its secret.
+  secret: string;
+}
+
+interface Claim {
   id: string;
   repositoryId: number;
   runId: string;
@@ -36,11 +47,10 @@ interface RunRecord {
 
 export const artifactName = (digest: string) => `krelbot-${digest}`;
 
-// Returns undefined if the request does not use this kind of proof.
-export async function readClaim(request: Request): Promise<Claim | undefined> {
+export async function readClaim(request: Request): Promise<Claim> {
   // The ID names the run's session, so there must be only one way to write it.
   const match = /^(([1-9]\d*)-([1-9]\d*)-([1-9]\d*))\.([0-9a-f]{64})$/.exec(bearer(request) ?? "");
-  if (!match) return undefined;
+  if (!match) throw new HttpError(401, "authentication_error", "the request does not say which run it is from");
   const [, id, repositoryId, runId, attempt, secret] = match;
   const token = request.headers.get("x-github-token");
   if (!token || !/^[\w.-]+$/.test(token)) throw new HttpError(401, "authentication_error", "the job's GITHUB_TOKEN is missing");
@@ -107,8 +117,8 @@ function requireRunning(run: RunRecord, claim: Claim): void {
   if (run.status !== "in_progress" || run.run_attempt !== claim.attempt) throw refuse("this run is not in progress");
 }
 
-// The same form as in identity tokens: OWNER/REPOSITORY/PATH@refs/tags/TAG. GitHub's
-// record has only the short name of the tag in the path, which a branch could share.
+// OWNER/REPOSITORY/PATH@refs/tags/TAG. GitHub's record has only the short name of the
+// tag in the path, which a branch could share.
 const fullName = ({ path, ref }: { path: string; ref?: string }) => `${path.split("@")[0]}@${ref}`;
 
 async function read<T>(claim: Claim, path: string, body?: unknown): Promise<T> {
