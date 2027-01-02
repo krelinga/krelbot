@@ -130,6 +130,7 @@ export class World {
         this.pulls.push({ html_url: "https://github.test/pull/1", head: { ref: body.head, repo: { full_name: "krelinga/example" } } });
         return [201, this.pulls.at(-1)];
       case "POST /graphql":
+        if (body.variables?.reviewer !== "krelbot-reviews[bot]") return [200, { errors: [{ message: "wrong reviewer" }] }];
         return [200, { data: { repository: { pullRequests: { nodes: [{ reviews: { totalCount: this.approvals } }] } } } }];
       case "GET /rulesets":
         // The list leaves out the rules, as GitHub's does.

@@ -3,7 +3,7 @@
 
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, normalize, relative } from "node:path/posix";
-import { INSTRUCTIONS, INSTRUCTIONS_MARK, OWNER, PROTECTED_PATHS, REVIEWER, WORKFLOW, WORKFLOW_PATH } from "./settings.ts";
+import { INSTRUCTIONS, INSTRUCTIONS_MARK, OLD_INSTRUCTIONS, OWNER, PROTECTED_PATHS, REVIEWER, WORKFLOW, WORKFLOW_PATH } from "./settings.ts";
 
 export interface Findings {
   // Files to write, with their new content.
@@ -81,7 +81,7 @@ function inspectContainer(checkout: string, read: Read, found: Findings): string
   }
 
   if (!Object.keys(config.features ?? {}).some((feature) => /\/github-cli(:|@|$)/.test(feature))) {
-    found.notes.push(`${path} does not add the gh command. Agents that work in this container need it to request ${REVIEWER}, unless its image has it. The feature is ghcr.io/devcontainers/features/github-cli:1.`);
+    found.notes.push(`${path} does not add the gh command. Agents that work in this container need it to assign ${REVIEWER}, unless its image has it. The feature is ghcr.io/devcontainers/features/github-cli:1.`);
   }
 
   const named = [config.dockerFile, config.build?.dockerfile, config.dockerComposeFile].flat().filter((name) => typeof name === "string");
@@ -187,8 +187,13 @@ function inspectInstructions(checkout: string, read: Read, found: Findings) {
   const path = "CLAUDE.md";
   const link = linkIn(checkout, path);
   const text = link ? readLinked(checkout, path) : read(path);
-  // The owner may have changed them, such as the number of rounds.
-  if (text?.includes(INSTRUCTIONS_MARK)) return;
+  if (text?.includes(INSTRUCTIONS_MARK)) {
+    if (!text.includes(OLD_INSTRUCTIONS)) return;
+    const updated = link ? undefined : replaceInstructions(text);
+    if (updated) found.changes.push({ path, content: updated });
+    else found.byHand.push(`${path} tells agents to request a review from ${REVIEWER}, which no longer starts one. Replace those instructions by hand with ${REVIEWER}'s setup/instructions.md.`);
+    return;
+  }
   const byHand = `Merge the instructions in ${REVIEWER}'s setup/instructions.md into it by hand, with the comment that marks them.`;
   if (link) {
     found.byHand.push(`${path} is a symbolic link. ${byHand}`);
@@ -197,6 +202,20 @@ function inspectInstructions(checkout: string, read: Read, found: Findings) {
   } else {
     found.changes.push({ path, content: text ? `${text.trimEnd()}\n\n${INSTRUCTIONS}` : INSTRUCTIONS });
   }
+}
+
+// Replaces the section with the mark, and keeps the number of rounds, which the owner may
+// have changed. Returns undefined if the section is not where the script put it.
+function replaceInstructions(text: string): string | undefined {
+  const sections = text.split(/^(?=## )/m);
+  const old = sections.filter((section) => section.includes(INSTRUCTIONS_MARK));
+  const heading = INSTRUCTIONS.split("\n", 1)[0];
+  if (old.length !== 1 || !old[0].startsWith(`${heading}\n`)) return undefined;
+  const rounds = /krelbot has reviewed (\S+) times without approving/;
+  const kept = rounds.exec(old[0])?.[0];
+  const section = kept ? INSTRUCTIONS.replace(rounds, kept) : INSTRUCTIONS;
+  const updated = sections.map((other) => (other === old[0] ? (other === sections.at(-1) ? section : `${section.trimEnd()}\n\n`) : other)).join("");
+  return updated.includes(OLD_INSTRUCTIONS) ? undefined : updated;
 }
 
 const COMMIT_ACTIONS = /uses:\s*(stefanzweifel\/git-auto-commit-action|ad-m\/github-push-action|EndBug\/add-and-commit)@/i;

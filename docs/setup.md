@@ -20,14 +20,23 @@ This is for the owner. It takes a few minutes, and two of the steps are by hand.
 2. **Do what it lists,** in this order:
    1. Accept the invitation, signed in as `krelbot`.
    2. Give the app access to the repository.
-   3. Request `krelbot` on the pull request, and merge it once it is approved.
-3. **Run the script again.** It turns on the rulesets. From then on, nothing merges without krelbot's approval, and nobody can bypass that.
+   3. Assign `krelbot` to the pull request, and merge it once it is approved.
+3. **Run the script again.** It turns on the rulesets. From then on, nothing merges until krelbot's check has passed, and nobody can bypass that.
 
 To see later whether anything has changed, run it with `--check`. Without that, it offers to repair what it finds.
 
+## Switching a repository from `v1`
+
+Repositories that were set up before January 2027 start a review by requesting `krelbot`, and require its approval. Now [it is assigned](design.md#reviews-by-assignment), and only its check counts:
+
+1. **Run the script.** It opens a pull request with the new workflow file and instructions.
+2. **Assign `krelbot` to that pull request,** and wait for the approval.
+3. **Run the script again, before you merge.** The ruleset still requires an approval, which the app cannot give. The script offers to drop that, and keeps the check.
+4. **Merge.** Other open pull requests get the new workflow too, unless they have conflicts.
+
 ## Working with agents
 
-The section that the script adds to `CLAUDE.md` tells agents how to request krelbot, what its answers mean, and when to stop and ask you. After five rounds without an approval, they ask you. Change that number in the repository if you want another.
+The section that the script adds to `CLAUDE.md` tells agents how to assign krelbot, what its answers mean, and when to stop and ask you. After five rounds without an approval, they ask you. Change that number in the repository if you want another.
 
 - **Agents need `gh`,** in a current version and signed in, wherever they work. If that is the dev container, add the feature `ghcr.io/devcontainers/features/github-cli:1`.
 - **krelbot does not replace your review.** Agents tell you when it has approved, and leave merging to you.
@@ -35,18 +44,18 @@ The section that the script adds to `CLAUDE.md` tells agents how to request krel
 
 ## When something goes wrong
 
-**krelbot says that it could not finish the review.** Its comment has the reason and a link to the log. If it looks temporary, request it again. If the dev container did not start, fix that first.
+**krelbot says that it could not finish the review.** Its comment has the reason and a link to the log. If it looks temporary, assign it again. If the dev container did not start, fix that first.
 
 **krelbot does not answer.** Look for the "Krelbot review" run under the repository's Actions:
 
-- There is no run: the pull request may have merge conflicts, or krelbot was still requested from before. Resolve the conflicts, remove the request, and request it again.
+- There is no run: the pull request may have merge conflicts, or krelbot was still assigned from before. Resolve the conflicts, remove krelbot, and assign it again.
 - The run failed early: check that the app has access to the repository.
 
 **A finding is wrong, and krelbot keeps repeating it.** It [does not read replies](https://github.com/krelinga/krelbot/issues/23) yet. You can merge anyway:
 
 1. Turn off the ruleset "Require krelbot", under Settings > Rules.
-2. If krelbot requested changes, dismiss that review. Then merge.
-3. Run the script, which turns the ruleset back on. Until then, nothing in the repository needs krelbot's approval.
+2. Merge.
+3. Run the script, which turns the ruleset back on. Until then, nothing in the repository needs krelbot's check.
 
 **krelbot blocks a fix to itself.** Do the same in this repository.
 
@@ -56,14 +65,14 @@ The section that the script adds to `CLAUDE.md` tells agents how to request krel
 2. Move the tag there, which changes every repository at once:
 
    ```sh
-   git tag --force v1 && git push --force origin v1
+   git tag --force v2 && git push --force origin v2
    ```
 
-3. Request `krelbot` on an example in [krelbot-demo](https://github.com/krelinga/krelbot-demo/pulls), to see that it works.
+3. Assign `krelbot` to an example in [krelbot-demo](https://github.com/krelinga/krelbot-demo/pulls), to see that it works.
 
-Once a newer release works, move the tag back to where it was.
+Once a newer release works, move the tag back to `main`.
 
-**Do not move `v1` to `main`,** which has [the next version](design.md#reviews-by-assignment) of the review job. It needs another workflow file in each repository. Start the branch in step 1 from `v1` instead.
+**Repositories that still use `v1`** need the same fix there. Start another branch from `v1` for it, and never move `v1` to `main`, which needs another workflow file in each repository.
 
 ## Removing krelbot
 

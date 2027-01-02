@@ -5,8 +5,10 @@ import { readFileSync } from "node:fs";
 
 // The proxy reviews only this account's repositories.
 export const OWNER = "krelinga";
+// Assigning this user starts a review.
 export const REVIEWER = "krelbot";
 // The GitHub App that posts the reviews and the check.
+export const REVIEW_APP = "krelbot-reviews[bot]";
 const APP_ID = 6412986;
 export const APP_SETTINGS = "https://github.com/settings/installations/197955949";
 
@@ -55,7 +57,9 @@ export const RULESETS: Ruleset[] = [
     ...onDefaultBranch,
     name: "Require krelbot",
     rules: [
-      pullRequest(1, false),
+      // GitHub does not count the app's approvals, because it cannot write code. The
+      // check decides instead.
+      pullRequest(0, false),
       {
         type: "required_status_checks",
         parameters: {
@@ -77,5 +81,7 @@ export const RULESETS: Ruleset[] = [
   },
 ];
 
+// Only the instructions from before krelbot was assigned have this.
+export const OLD_INSTRUCTIONS = "requested_reviewers";
 export const INSTRUCTIONS_MARK = "<!-- krelbot instructions -->";
 export const INSTRUCTIONS = readFileSync(new URL("instructions.md", import.meta.url), "utf8");

@@ -57,6 +57,7 @@ check 'a review that may have been posted is not posted twice' finished 1 "revie
 [[ $(<"$FAKE/headers") == $'Authorization: Bearer 42-1-3.5ec4e7\nX-GitHub-Token: job-token' ]] || { echo 'not ok - the proof'; exit 1; }
 echo 'ok - sends the proof'
 check 'nothing is sent without a secret' finished 1 ''
+check 'a refused report of a session that never started is not tried again' failed 1 'comment: It broke. See *runs/1).' 401
 JOB_STATUS=cancelled
 check 'a cancelled run only says so' finished 0 cancelled 200
 check 'a cancelled run tries again' failed 0 cancelled,cancelled 502 200

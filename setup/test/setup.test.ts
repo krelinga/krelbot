@@ -28,7 +28,7 @@ test("sets a repository up in two runs, with the rulesets last", async (t) => {
   const first = await github.run();
   assert.equal(first.finished, false);
   assert.deepEqual(first.changes, ["PUT /collaborators/krelbot", "POST /pulls"]);
-  assert.match(first.output, /1\. Accept the invitation.*\n2\. Give the app access.*\n3\. Request krelbot on https:\/\/github\.test\/pull\/1/);
+  assert.match(first.output, /1\. Accept the invitation.*\n2\. Give the app access.*\n3\. Assign krelbot to https:\/\/github\.test\/pull\/1/);
   const branch = github.pulls[0].head.ref;
   assert.equal(github.read(".github/workflows/krelbot.yml", branch), WORKFLOW.trim());
   assert.equal(github.read("CLAUDE.md", branch), INSTRUCTIONS.trim());
@@ -82,11 +82,11 @@ test("changes nothing with --check, or when the answer is no", async (t) => {
 test("repairs a ruleset that was turned off, and a workflow file that was changed", async (t) => {
   const github = await finishedWorld(t);
   github.rulesets[0].enforcement = "disabled";
-  github.commit({ ".github/workflows/krelbot.yml": WORKFLOW.replace("@v1", "@main") });
+  github.commit({ ".github/workflows/krelbot.yml": WORKFLOW.replace("@v2", "@main") });
   const { finished, output, changes } = await github.run();
   assert.equal(finished, false);
   assert.match(output, /it is not active \(disabled\)/);
-  assert.match(output, /-.*review\.yml@main\n.*\+.*review\.yml@v1/);
+  assert.match(output, /-.*review\.yml@main\n.*\+.*review\.yml@v2/);
   assert.deepEqual(changes, ["POST /pulls", "PUT /rulesets/1"]);
   assert.equal(github.rulesets[0].enforcement, "active");
   github.merge();
@@ -261,6 +261,50 @@ test("keeps the CODEOWNERS file that is in use, and adds what is missing", (t) =
   }
 });
 
+test("switches a repository from requested to assigned reviews, without a moment when nothing can merge", async (t) => {
+  const github = await finishedWorld(t);
+  const old = WORKFLOW.replace("[assigned]", "[review_requested]").replace("@v2", "@v1");
+  const instructions = INSTRUCTIONS.replaceAll("/assignees", "/requested_reviewers").replace("reviewed five times", "reviewed three times");
+  github.commit({ ".github/workflows/krelbot.yml": old, "CLAUDE.md": `# Notes\n\n${instructions}\n## More\n\nText.\n` });
+  const count = () => (github.rulesets[0].rules[0].parameters as any).required_approving_review_count;
+  (github.rulesets[0].rules[0].parameters as any).required_approving_review_count = 1;
+  // Only krelbot the user has approved so far, which the script does not ask for.
+  github.approvals = 0;
+
+  const first = await github.run();
+  assert.deepEqual(first.changes, ["POST /pulls"]);
+  assert.match(first.output, /Assign krelbot to https.*run this script again before you merge it/);
+  assert.equal(count(), 1);
+  const branch = github.pulls[0].head.ref;
+  assert.equal(github.read(".github/workflows/krelbot.yml", branch), WORKFLOW.trim());
+  assert.equal(github.read("CLAUDE.md", branch), `# Notes\n\n${INSTRUCTIONS.replace("reviewed five times", "reviewed three times")}\n## More\n\nText.`);
+
+  // The app approved it, so the rule can change before the merge.
+  github.approvals = 1;
+  const second = await github.run();
+  assert.deepEqual(second.changes, ["PUT /rulesets/1"]);
+  assert.equal(count(), 0);
+  assert.match(second.output, /Merge https:\/\/github\.test\/pull\/1, once krelbot has approved it/);
+  github.merge();
+  const third = await github.run();
+  assert.deepEqual([third.finished, third.changes], [true, []]);
+});
+
+test("replaces old instructions only where the script put them", (t) => {
+  const old = INSTRUCTIONS.replaceAll("/assignees", "/requested_reviewers");
+  const change = (text: string) => look(t, { ...CONTAINER, "CLAUDE.md": text });
+  assert.equal(change(old).changed["CLAUDE.md"], INSTRUCTIONS);
+  for (const [name, text] of [
+    ["another heading", old.replace("## Getting a pull request reviewed", "## Reviews")],
+    ["two copies", `${old}\n${old}`],
+    ["old instructions elsewhere", `Use requested_reviewers.\n\n${old}`],
+  ]) {
+    const { changed, byHand } = change(text);
+    assert.equal(changed["CLAUDE.md"], undefined, name);
+    assert.match(byHand[0], /no longer starts one/, name);
+  }
+});
+
 test("adds the instructions for agents only where nothing contradicts them", (t) => {
   const change = (text: string) => look(t, { ...CONTAINER, "CLAUDE.md": text });
   assert.equal(change("# Notes\n").changed["CLAUDE.md"], `# Notes\n\n${INSTRUCTIONS}`);
@@ -280,7 +324,7 @@ test("adds the instructions for agents only where nothing contradicts them", (t)
 test("replaces a workflow file only when more than its comments changed", (t) => {
   const path = ".github/workflows/krelbot.yml";
   assert.equal(look(t, { ...CONTAINER, [path]: `# Hello\n\n${WORKFLOW}` }).changed[path], undefined);
-  assert.equal(look(t, { ...CONTAINER, [path]: WORKFLOW.replace("@v1", "@v2") }).changed[path], WORKFLOW);
+  assert.equal(look(t, { ...CONTAINER, [path]: WORKFLOW.replace("@v2", "@v1") }).changed[path], WORKFLOW);
 });
 
 test("finds every way that a ruleset falls short, and keeps what is stricter", () => {
@@ -293,7 +337,8 @@ test("finds every way that a ruleset falls short, and keeps what is stricter", (
     [/default branch/, (ruleset) => (ruleset.conditions.ref_name.include = ["refs/heads/dev"])],
     [/default branch/, (ruleset) => (ruleset.conditions.ref_name.exclude = ["refs/heads/main"])],
     [/"deletion" is missing/, (ruleset) => ruleset.rules.pop()],
-    [/required_approving_review_count is 0/, (ruleset) => (parameters(ruleset, "pull_request").required_approving_review_count = 0)],
+    // Nobody could give the owner's pull requests an approval that counts.
+    [/required_approving_review_count is 1/, (ruleset) => (parameters(ruleset, "pull_request").required_approving_review_count = 1)],
     [/dismiss_stale_reviews_on_push is false/, (ruleset) => (parameters(ruleset, "pull_request").dismiss_stale_reviews_on_push = false)],
     [/required_status_checks is/, (ruleset) => (parameters(ruleset, "required_status_checks").required_status_checks = [other])],
     [/required_status_checks is/, (ruleset) => (parameters(ruleset, "required_status_checks").required_status_checks = [other, { context: "krelbot/review" }])],
@@ -302,7 +347,7 @@ test("finds every way that a ruleset falls short, and keeps what is stricter", (
   for (const [problem, change] of breakIt) {
     const live = structuredClone(krelbot);
     // Stricter than needed.
-    parameters(live, "pull_request").required_approving_review_count = 2;
+    parameters(live, "pull_request").require_last_push_approval = true;
     parameters(live, "pull_request").allowed_merge_methods = ["squash"];
     live.rules.unshift({ type: "required_linear_history" });
     assert.deepEqual(shortfalls(krelbot, live, "main"), []);

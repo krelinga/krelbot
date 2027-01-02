@@ -87,8 +87,10 @@ jobs:
           DESCRIPTION: ${{ github.event.pull_request.body }}
         run: krelbot/workflow/review.sh
       - name: Post the review, or say why there is none
-        # Also when the run was cancelled, so that the check does not stay in progress.
-        if: ${{ always() && steps.session.outcome == 'success' }}
+        # Also when the run was cancelled, and when starting a session seemed to fail: the
+        # proxy may have started it all the same. Otherwise the check could stay in
+        # progress. The proxy refuses this if there is no session.
+        if: ${{ always() && steps.secret.outcome == 'success' }}
         timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}

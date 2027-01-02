@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { inspect } from "./files.ts";
 import { type GitHub, GitHubError } from "./github.ts";
 import { repaired, shortfalls } from "./rulesets.ts";
-import { APP_SETTINGS, OWNER, REVIEWER, RULESETS, type Ruleset } from "./settings.ts";
+import { APP_SETTINGS, OWNER, REVIEW_APP, REVIEWER, RULESETS, type Ruleset } from "./settings.ts";
 
 export interface Tools {
   github: GitHub;
@@ -57,7 +57,8 @@ export async function setUp(repository: string, tools: Tools): Promise<boolean> 
     if (joined) say(`ok       ${REVIEWER} is a collaborator`);
     else await invite();
 
-    // Only an approval shows whether the app has access.
+    // Only an approval by the app shows whether it has access. One by the user
+    // krelbot is from before the app posted its own reviews, and says nothing.
     const works = await hasApproved(repository, github);
     if (works) say(`ok       ${REVIEWER} has approved a pull request here`);
     else left.push(`Give the app access to the repository, under "Repository access": ${APP_SETTINGS}`);
@@ -72,7 +73,7 @@ export async function setUp(repository: string, tools: Tools): Promise<boolean> 
 
     // The rulesets come last, once krelbot is known to work here. Nobody can bypass the
     // first one, so without krelbot nothing could be merged.
-    if (!works && filesReady) left.push(`Request ${REVIEWER} on any pull request to ${branch}, to show that it works here`);
+    if (!works && filesReady) left.push(`Assign ${REVIEWER} to any pull request to ${branch}, to show that it works here`);
     await setRulesets(joined && works, filesReady);
 
     if (left.length) say(["", "Left to do:", ...left.map((item, index) => `${index + 1}. ${item}`)].join("\n"));
@@ -96,7 +97,8 @@ export async function setUp(repository: string, tools: Tools): Promise<boolean> 
     }
 
     async function proposeFiles() {
-      const review = (url: string) => `Request ${REVIEWER} on ${url}, and merge it once it is approved`;
+      const review = (url: string) =>
+        works ? `Merge ${url}, once ${REVIEWER} has approved it` : `Assign ${REVIEWER} to ${url}. Once it is approved, run this script again before you merge it, in case a ruleset has to change first`;
       const pulls = await github.list(`${api}/pulls?state=open`);
       const open = pulls.find(({ head }) => head.ref.startsWith(BRANCH) && head.repo?.full_name.toLowerCase() === repository.toLowerCase());
       if (open) {
@@ -165,8 +167,8 @@ async function checkRepository(repository: string, github: GitHub) {
   return found;
 }
 
-// An approval shows that all the parts work: the app's access, the workflow, the dev
-// container, and krelbot's right to approve.
+// An approval shows that all the parts work: the app's access, the workflow, and the dev
+// container.
 async function hasApproved(repository: string, github: GitHub): Promise<boolean> {
   const [owner, name] = repository.split("/");
   const { repository: found } = await github.query(
@@ -175,7 +177,7 @@ async function hasApproved(repository: string, github: GitHub): Promise<boolean>
         pullRequests(last: 50) { nodes { reviews(author: $reviewer, states: [APPROVED], first: 1) { totalCount } } }
       }
     }`,
-    { owner, name, reviewer: REVIEWER },
+    { owner, name, reviewer: REVIEW_APP },
   );
   return found.pullRequests.nodes.some((pull: any) => pull.reviews.totalCount > 0);
 }
@@ -191,9 +193,9 @@ const describe = ({ rules, bypass_actors }: Ruleset) =>
 
 const DESCRIPTION = `Sets this repository up for [krelbot](https://github.com/${OWNER}/krelbot), which reviews pull requests.
 
-- The workflow starts a review when \`${REVIEWER}\` is requested.
+- The workflow starts a review when \`${REVIEWER}\` is assigned to a pull request.
 - \`CODEOWNERS\` makes @${OWNER} responsible for the files that control krelbot, and what its container may do on the runner. It does not cover what runs inside the container, such as package scripts, because krelbot never trusts that.
-- \`CLAUDE.md\` tells author agents how to get a pull request reviewed. The number of rounds before they stop and ask is only a default.
+- \`CLAUDE.md\` tells author agents how to get a pull request reviewed. The number of rounds before they stop and ask is only a default. If older instructions were replaced, check that nothing of your own is lost.
 
-Request \`${REVIEWER}\` here before merging this. That shows that it works in this repository.
+Assign \`${REVIEWER}\` here before merging this. That shows that it works in this repository.
 `;
