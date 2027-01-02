@@ -88,6 +88,8 @@ Most of the owner's repositories are public. Once one of those is set up, the ow
 
 **The app does not need administration permission for this.** GitHub has a [narrower one](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app), "Repository creation". The app is installed only on `krelbot`'s account, so it can create repositories only there. The tokens that the proxy uses for pushing leave this permission out.
 
+**Nobody has to keep a fork up to date.** A new branch starts from the default branch of the owner's repository, and the pull request compares it with that one. The fork's own default branch is never used, so it may fall behind.
+
 **The proxy uses a repository only if GitHub says that it is a fork of the right one,** and that `krelbot` owns it. A matching name is not enough.
 
 ## Who holds what
@@ -248,20 +250,35 @@ New scripts are in TypeScript. The existing ones stay in Bash until [#16](https:
 
 ### Pushing through the proxy
 
-The script uses the proxy as an ordinary git remote, and sends the run's secret with each request. The proxy replaces the secret with a token of `krelbot-push` for this one fork and passes the request on, much as it does for model calls. So the token never reaches the runner.
+The script uses the proxy as an ordinary git remote. With each request, git sends the run's secret and the job's `GITHUB_TOKEN`, [like every other request](design.md#runs-without-an-identity-token) from a run. It gets these two headers through the environment, not on its command line, where other users of the runner could read them. The proxy replaces both with a token of `krelbot-push` for this one fork and passes the request on, much as it does for model calls. So the token never reaches the runner.
 
 **The proxy decides which repository is used.** It is always the fork of the run's own repository, whatever the request says.
 
 **A push starts with a list of the branches that it changes,** each with the old and the new commit. The proxy reads that list and passes the rest through without unpacking it. It refuses the push unless:
 
 - The list has exactly one entry, for `krelbot/issue-N` of this run's issue, and does not delete the branch.
-- The old commit is the one that the proxy remembers for this issue.
+- The old commit is the one that the branch is at, and [the proxy knows that commit](#which-commits-the-proxy-knows). For the first push, there is no branch yet.
+
+A list that the proxy cannot read is refused too.
 
 Before a large push, git sends an empty request to test the connection. The proxy lets that through.
 
-**The proxy remembers the last commit that each issue's runs pushed.** It notes the new commit before it passes a push on, and keeps the old one until GitHub has answered. An interrupted push then does not look like somebody else's. When a run starts or pushes, and the branch in the fork is at any other commit, the run stops and tells the owner, who may have pushed there on purpose. Assigning the issue again accepts the branch as it is.
+#### Which commits the proxy knows
 
-**Cloudflare limits the size of a request,** to [100 MB](https://developers.cloudflare.com/workers/platform/limits/) on the smaller plans. If a push is larger, the run hands the issue back and says so.
+**The proxy remembers the last commit that each issue's runs pushed.** Before it passes a push on, it also notes the new commit, and keeps both. GitHub's reply does not settle which one counts: git reports a refused push inside a reply with status 200, and the connection can break before the reply arrives.
+
+So when a run starts, and before each push, the proxy asks GitHub where the branch is:
+
+- **At one of the two commits:** that is the one it remembers from then on.
+- **Anywhere else:** the run stops and tells the owner, who may have pushed there on purpose. Assigning the issue again accepts the branch as it is.
+
+If the branch moves after the proxy looked, GitHub refuses the push, because the old commit in it is no longer right.
+
+#### Limits of this
+
+**Cloudflare limits the size of a request,** to [100 MB](https://developers.cloudflare.com/workers/platform/limits/) on the smaller plans. If a push is larger, the run hands the issue back and says so. Pushes grow when the fork is far behind, because git also sends the commits that the fork is missing. If that becomes a problem, the proxy can [update the fork's default branch](https://docs.github.com/en/rest/branches/branches#sync-a-fork-branch-with-the-upstream-repository) first, which needs no pull request.
+
+**Git LFS is not supported,** because it sends files over a connection of its own, not through git. If the repository uses it, the script hands the issue back before the work starts.
 
 **If git does not work through a Worker,** the fallback is an endpoint that gives the script a token of `krelbot-push` for the fork, for each push. A job that was taken over could then push to the branches of other issues as well.
 
@@ -324,11 +341,11 @@ This is accepted, because it takes both a faked review and somebody who reuses t
 
 ## Build order
 
-Each step is its own pull request, except the first.
+Each step is its own pull request, except the first and the third.
 
 1. **The identities.** Mostly done: the three apps exist, and the [tests](#what-was-tested) of their permissions and of the merge rules passed. What is left is the checklist in [#20](https://github.com/krelinga/krelbot/issues/20), and giving `krelbot-push` the "Repository creation" permission.
 2. **The shared checkout.** Claude Code edits a file on the runner, and the container sees it and can change it too. The existing container cases in `workflow/test.sh` cover this without model calls. **Done:** it works with an ordinary user, with root, with Docker Compose and with Docker-in-Docker. A container that keeps its own copy of the repository, for example in a volume, is refused.
-3. **Reviews:** the new proof, the trigger by assigning, reviews under the name of `krelbot-reviews`, pull requests from `krelbot`'s forks, limits that come with the session, clearing an earlier pass when a review starts, and the new merge rules. The setup script changes each repository's workflow file, rules and instructions for agents. Once every repository uses `v2`, the proxy drops identity tokens, requested reviewers and the old login.
+3. **Reviews:** the new proof, the trigger by assigning, reviews under the name of `krelbot-reviews`, pull requests from `krelbot`'s forks, limits that come with the session, clearing an earlier pass when a review starts, and the new merge rules. The setup script changes each repository's workflow file, rules and instructions for agents. Once every repository uses `v2`, the proxy drops identity tokens, requested reviewers and the old login. This takes several pull requests. First, the proxy accepts the new proof next to identity tokens: **done**, see [the design](design.md#runs-without-an-identity-token).
 4. **The proxy, for issues:** issue sessions, creating forks, and the two new endpoints. Try git through a Worker and creating a fork first, in the sandbox, because both are new and [not proven](#not-proven-yet).
 5. **The workflow:** the loop, its prompts, and handing back. Try it in the sandbox.
 6. **The setup script and the guide, for issues:** the second workflow file, `CODEOWNERS`, the removed bypass, and for private repositories, their settings and how to create the fork. Then turn it on in this repository.
@@ -347,6 +364,8 @@ Each step is its own pull request, except the first.
 - [ ] No token that the proxy can get is able to push to the owner's repositories, merge, tag or change rulesets.
 - [ ] In a public repository that is set up but has no fork, assigning an issue is enough. In a private one, the issue comes back with a link for creating the fork.
 - [ ] The proxy refuses a push to another branch, to several branches, or that deletes the branch. It does not use a repository of `krelbot`'s that is not a fork of the run's own.
+- [ ] A push that GitHub refuses, and one that is interrupted, do not make the next run stop.
+- [ ] An issue in a repository that uses Git LFS is handed back.
 - [ ] `/v1/gh/work` refuses to act on another issue or pull request.
 - [ ] A run stops if something else has pushed to its issue's branch, and continues after the owner assigns the issue again.
 - [ ] An agent changes a workflow. In its pull request, that workflow gets no secret, no write access and no identity token.
@@ -380,9 +399,14 @@ On December 31, 2026 and January 1, 2027, in [krelbot-sandbox](https://github.co
 
 - `krelbot-push` can push to a private fork with git, including a change to a workflow. It cannot see the owner's repository, and a push there fails.
 
+**Git through a Worker:** on January 2, 2027, with a throwaway version of the proxy in Cloudflare's local runtime, and git's own server in place of GitHub. A small push, one of 60 MB and a fetch worked. A push to another branch and one that deletes the branch were refused.
+
+**A fork that is behind:** the default branch of the private test fork is one commit behind the owner's. GitHub could still merge a pull request from it. That branch started from the older commit.
+
 ## Not proven yet
 
-- Git works through a Worker, within its limits on time and size. This includes a large push, and a fetch from a private fork.
+- Git works through a Worker on Cloudflare, and with GitHub. Only [a local trial](#what-was-tested) was done. This includes a large push, and a fetch from a private fork.
+- A branch that starts from the owner's newest commit can be pushed to a fork that is behind.
 - `krelbot-push` can create a fork of a public repository with "Repository creation" and its own key. If it needs a login of `krelbot` instead, the proxy has to keep a second one. That login could do no more than the app.
 - Actions is off in a fork that was created this way.
 - The proxy's side of the proof. Only GitHub's answers were tried.

@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./env.ts";
+import type { Run } from "./run.ts";
 
 export interface SessionDetails {
   // Digest of the session token.
@@ -8,6 +9,7 @@ export interface SessionDetails {
   commit: string;
   base: string;
   expiresAt: number;
+  run: Run;
 }
 
 interface State extends SessionDetails {
@@ -45,6 +47,12 @@ export class Session extends DurableObject<Env> {
     if (state.reviewed) return "taken";
     await this.save({ ...state, reviewed: true });
     return { commit: state.commit, base: state.base, requests: state.requests };
+  }
+
+  // Returns the run that this secret stands for.
+  async recall(secret: string): Promise<Run | undefined> {
+    const run = (await this.state())?.run;
+    return run?.secret === secret ? run : undefined;
   }
 
   async releaseReview(): Promise<void> {

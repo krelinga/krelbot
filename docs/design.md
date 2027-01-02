@@ -207,9 +207,9 @@ The proxy streams model calls through to Anthropic, but it is not a general GitH
 
 | Endpoint | Caller proves identity with | What it does |
 | --- | --- | --- |
-| `POST /v1/sessions` | GitHub OIDC token | Checks the run and issues a session token |
+| `POST /v1/sessions` | GitHub OIDC token, or [the run’s secret](#runs-without-an-identity-token) | Checks the run and issues a session token |
 | `POST /anthropic/v1/messages` | Session token | Swaps in the subscription token and streams the response |
-| `POST /v1/gh/reviews` | A new OIDC token from the same run | Applies the verdict rules, posts as `krelbot` and sets the check |
+| `POST /v1/gh/reviews` | A new OIDC token from the same run, or the run’s secret | Applies the verdict rules, posts as `krelbot` and sets the check |
 
 ### Starting a session
 
@@ -221,6 +221,29 @@ The proxy issues a session only if all of these hold:
 - GitHub confirms the PR is open, is not from a fork, and has `krelbot` as a requested reviewer.
 
 The repository, PR number and run come from the [token’s signed claims](https://docs.github.com/en/actions/reference/security/oidc), never from the request body. Each attempt of a run gets one session, which can post one review. Sessions allow model calls for 60 minutes, up to a cap on requests. The result can still be posted after that, so that a review that ran out of time is reported.
+
+### Runs without an identity token
+
+GitHub gives no OIDC token to a pull request from a fork, which is where [agents will work](milestone-6.md#how-a-job-proves-who-it-is). The proxy therefore accepts a second kind of proof. No workflow uses it yet, and it will replace OIDC once every repository has changed.
+
+The job makes up a secret of 64 hexadecimal digits, and uploads an artifact named `krelbot-` and the secret’s SHA-256 hash. Each request then has two headers, and the one that starts the session also names the pull request, as `{"pull": 7}`:
+
+```
+Authorization: Bearer REPOSITORY_ID-RUN_ID-RUN_ATTEMPT.SECRET
+X-GitHub-Token: the job’s GITHUB_TOKEN
+```
+
+The proxy uses the `GITHUB_TOKEN` to ask GitHub about the run, which needs `actions: read`. All of these have to hold, and the last item in the list above as well:
+
+- The token acts as `github-actions[bot]`, and covers exactly one repository, which belongs to the owner.
+- GitHub lists the artifact under this run. A job cannot add one to another run.
+- This attempt of the run is in progress, its event is `pull_request`, and every job that has started is on GitHub’s own machines.
+- The run calls krelbot’s own `review.yml` at an approved version.
+- The run’s commit and the repository that it came from are those of the pull request. If someone pushed since the run was started, the proxy refuses, and the review has to be requested again.
+
+To post the review, the proxy compares the secret with the one that started the session, and checks that the run is still in progress.
+
+This shows which run is calling, but not which job in it. A workflow that the pull request changed could add a job that fakes the review, which is the same as [the accepted risk](#the-accepted-risk).
 
 ### Calling Anthropic
 
