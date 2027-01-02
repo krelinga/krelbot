@@ -155,6 +155,8 @@ jobs:
 
 **The tag is `v2`,** because a workflow cannot ask for more permissions than the file that calls it allows. Moving `v1` would break every repository that still has the old file. The proxy accepts both tags until all of them have changed. The ruleset that lets only the owner move `v1` has to cover `v2` too.
 
+**A second tag, `next`,** is for trying changes to `issue.yml` in the sandbox before every repository gets them. The proxy accepts it for work on issues, but not for reviews, so a trial cannot pass a pull request. The same ruleset covers it.
+
 ### How a job proves who it is
 
 Today, a job sends an identity token that GitHub signed. A job for a pull request from a fork gets none, so this replaces it, for every pull request and issue:
