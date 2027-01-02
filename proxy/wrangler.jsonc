@@ -14,7 +14,11 @@
     "OWNER_ID": "301524",
     "REVIEWER": "krelbot",
     "WORKFLOWS": ["krelinga/krelbot/.github/workflows/review.yml@refs/tags/v2"],
-    "ISSUE_WORKFLOWS": ["krelinga/krelbot/.github/workflows/issue.yml@refs/tags/v2"]
+    // The tag "next" is for trying changes in the sandbox before every repository gets them.
+    "ISSUE_WORKFLOWS": [
+      "krelinga/krelbot/.github/workflows/issue.yml@refs/tags/v2",
+      "krelinga/krelbot/.github/workflows/issue.yml@refs/tags/next"
+    ]
   },
   // Keeps the limits that the owner set in the dashboard. See src/limits.ts.
   "keep_vars": true,
